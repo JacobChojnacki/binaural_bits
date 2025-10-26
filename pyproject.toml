@@ -1,0 +1,157 @@
+[project.urls]
+homepage = ""
+
+[project]
+name = "binaural bits"
+# do not  change the version by hand: use bump_version.sh
+version = "0.0.1-dev"
+description = "binaural bits"
+authors = [
+    { name = "binaural_bits", email = "" }
+]
+license = { text = "GNU AFFERO GENERAL PUBLIC LICENSE" }
+readme = "LICENSE.md"
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Environment :: Console",
+    "License :: GNU AFFERO GENERAL PUBLIC LICENSE",
+    "Natural Language :: English",
+    "Operating System :: Independent",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: AI",
+    "Private :: Do Not Upload"
+]
+requires-python = ">=3.10.0, <3.13.0"
+dependencies = [
+    "streamlit"
+]
+
+[project.optional-dependencies]
+lint = [
+    "ruff ~= 0.1",
+    "pre-commit ~= 4.0.0",
+    "mypy>=1.15.0",
+]
+test = [
+    "pytest ~= 7.1",
+    "pytest-cases ~= 3.6",
+    "pytest-cov ~= 3.0",
+    "pytest-xdist ~= 2.5",
+    "pytest-sugar ~= 0.9"
+]
+docs = [
+    "pip-licenses>=4.0.0,<5.0.0",
+    "sphinx>=5.3.0,<6.0.0",
+    "sphinx-rtd-theme>=1.1.1,<2.0.0",
+    "myst-parser",
+    "sphinxcontrib-mermaid",
+    "bump2version>=1.0.1,<2.0.0"
+]
+dev = [
+    "binaural_bits[lint, test, docs]",
+    "ipykernel>=6.29.5",
+    "pre-commit>=4.0.1"
+]
+
+[build-system]
+requires = [
+    "setuptools >= 40.9.0",
+    "wheel",
+]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest]
+norecursedirs=[
+    '.git',
+    '.tox',
+    '.env',
+    'dist',
+    'build',
+    'migrations',
+    'docker',
+    'config',
+    'notebooks',
+    'research',
+]
+python_files = ['test_*.py']
+addopts = [
+    '-ra',
+    '--showlocals',
+    '--strict-markers',
+    '--ignore=docs/conf.py',
+    '--ignore=setup.py',
+    '--ignore=ci',
+    '--ignore=.eggs',
+    '--doctest-modules',
+    '--doctest-glob=\*.rst',
+    '--tb=short',
+]
+
+testpaths = ['tests']
+
+[tool.mypy]
+warn_unused_configs = true
+ignore_missing_imports = true
+warn_unused_ignores = false
+show_error_codes = true
+check_untyped_defs = true
+no_implicit_optional = true
+mypy_path=['src']
+
+[[tool.mypy.overrides]]
+module = "binaural_bits.*"
+ignore_missing_imports = false
+disallow_untyped_defs = true
+
+
+[tool.ruff]
+line-length = 120
+fix = true
+
+[tool.ruff.lint]
+select = [
+    # Pyflakes
+    "F",
+    # Pycodestyle
+    "E", "W",
+    # Isort
+    "I001", "I002",
+    # Pydocstyle
+    # "D",
+    # Pylint
+    "PL",
+    # flake8-builtins
+    "A",
+    # flake8-bugbear
+    "B",
+    # flake8-print
+    "T20",
+    # flake8-simplify
+    "SIM",
+    # flake8-comprehensions
+    "C4"
+]
+
+ignore = [
+  # line too long - is to be checked by black
+  "E501",
+  # Missing module docstring
+  "D104",
+  # Disables imperative mood in docstrings
+  "D401",
+  # Missing docstring in __init__
+  "D107",
+  # allow print()
+  "T201",
+]
+fixable = ["I001"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.bandit]
+exclude_dirs = ["venv"]
+# B101 disables errors for asserts in the code
+# remember to not use asserts for security and control flows
+skips = ["B101"]
