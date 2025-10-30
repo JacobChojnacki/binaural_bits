@@ -2,9 +2,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from binaural_bits.config import NEURAL_PRESETS, EEGPreset, EEG_PRESETS
-
-
 def spectral_tilt(x: np.ndarray, sr: int, gain_db_per_oct: float = -1.5) -> np.ndarray:
     """Apply gentle spectral tilt (approx) to rebalance brightness after shifting."""
     n = x.shape[0]

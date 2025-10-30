@@ -9,11 +9,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from binaural_bits.config import NEURAL_PRESETS, EEGPreset, EEG_PRESETS
+from binaural_bits.config.constants import (NEURAL_PRESETS, EEG_PRESETS)
 from binaural_bits.core.psychoacoustic_frequency_shift import (
     freq_shift_psychoacoustic,
     apply_timevarying_shift
 )
+from binaural_bits.tools.visualizations import (plot_spectrogram, plot_fft)
 from binaural_bits.utils.dsp import (
     soft_clip_stereo,
     normalize_peak,
@@ -24,7 +25,6 @@ from binaural_bits.utils.perceptual_mix import (
     perceptual_normalize,
     isochronic_modulation)
 from binaural_bits.utils.spatialization import synthetic_spatialize
-from binaural_bits.tools.visualizations import (plot_spectrogram, plot_fft)
 
 # Ensure Matplotlib works in Streamlit without global style changes
 plt.rcParams.update({
@@ -57,7 +57,7 @@ def load_audio(file_bytes: bytes, sr_target: Optional[int] = None) -> Tuple[np.n
 
 @st.cache_data(show_spinner=False)
 def load_youtube_audio(youtube_url: str, sr_target: Optional[int] = None) -> Tuple[np.ndarray, int]:
-    """Download best audio with yt_dlp, then load via librosa. Returns stereo float32 and sr."""
+    """Download the best audio with yt_dlp, then load via librosa. Returns stereo float32 and sr."""
     import yt_dlp
     with tempfile.TemporaryDirectory() as td:
         outtmpl = os.path.join(td, "%(title)s.%(ext)s")

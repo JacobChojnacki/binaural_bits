@@ -1,12 +1,7 @@
-from __future__ import annotations
-
 import io
 
 import numpy as np
 from pydub import AudioSegment
-
-from binaural_bits.config import NEURAL_PRESETS, EEGPreset, EEG_PRESETS
-
 
 def soft_clip_stereo(x: np.ndarray, ceiling: float = 0.985) -> np.ndarray:
     """Softly limit to prevent clipping, stereo x shape (2, n)."""
