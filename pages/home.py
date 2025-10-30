@@ -1,42 +1,30 @@
 from __future__ import annotations
-import io
+
 import os
 import tempfile
-from dataclasses import dataclass
 from typing import Tuple, Optional
 
+import librosa
+import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
-import librosa
-import soundfile as sf
-from scipy.signal import hilbert, butter, sosfilt, stft
-from pydub import AudioSegment
-import matplotlib.pyplot as plt
-import plotly.graph_objects as go
 
-# ---------- Data Models ----------
-@dataclass
-class EEGPreset:
-    name: str
-    band: str
-    default_hz: float
-    min_hz: float
-    max_hz: float
-
-EEG_PRESETS = [
-    EEGPreset("Delta", "0.5–4 Hz", 2.0, 0.5, 4.0),
-    EEGPreset("Theta", "4–8 Hz", 6.0, 4.0, 8.0),
-    EEGPreset("Alpha", "8–12 Hz", 10.0, 8.0, 12.0),
-    EEGPreset("Beta", "12–30 Hz", 15.0, 12.0, 30.0),
-]
-
-NEURAL_PRESETS = {
-    "Deep Sleep (Delta)": 2.5,
-    "Meditation (Theta)": 6.0,
-    "Focus (Alpha)": 10.5,
-    "Alertness (Beta)": 18.0,
-    "Peak Flow (Gamma)": 38.0,
-}
+from binaural_bits.config import NEURAL_PRESETS, EEGPreset, EEG_PRESETS
+from binaural_bits.core.psychoacoustic_frequency_shift import (
+    freq_shift_psychoacoustic,
+    apply_timevarying_shift
+)
+from binaural_bits.utils.dsp import (
+    soft_clip_stereo,
+    normalize_peak,
+    fade_in_out,
+    export_audio)
+from binaural_bits.utils.perceptual_mix import (
+    spectral_tilt,
+    perceptual_normalize,
+    isochronic_modulation)
+from binaural_bits.utils.spatialization import synthetic_spatialize
+from binaural_bits.tools.visualizations import (plot_spectrogram, plot_fft)
 
 # Ensure Matplotlib works in Streamlit without global style changes
 plt.rcParams.update({
@@ -89,166 +77,6 @@ def load_youtube_audio(youtube_url: str, sr_target: Optional[int] = None) -> Tup
                 data = f.read()
     return load_audio(data, sr_target=sr_target)
 
-# ---------- DSP Utilities ----------
-
-def soft_clip_stereo(x: np.ndarray, ceiling: float = 0.985) -> np.ndarray:
-    """Softly limit to prevent clipping, stereo x shape (2, n)."""
-    m = float(np.max(np.abs(x))) + 1e-12
-    if m <= ceiling:
-        return x.astype(np.float32)
-    return (x / m * ceiling).astype(np.float32)
-
-
-def normalize_peak(x: np.ndarray, target_peak: float = 0.98) -> np.ndarray:
-    peak = float(np.max(np.abs(x))) + 1e-9
-    return (x / peak * target_peak).astype(np.float32)
-
-
-def fade_in_out(stereo: np.ndarray, sr: int, ms: float = 10.0) -> np.ndarray:
-    n = stereo.shape[-1]
-    w = int(sr * ms / 1000.0)
-    if w <= 0 or w * 2 >= n:
-        return stereo
-    ramp = np.linspace(0.0, 1.0, w, dtype=np.float32)
-    env = np.ones(n, dtype=np.float32)
-    env[:w] = ramp
-    env[-w:] = ramp[::-1]
-    return (stereo * env[None, :]).astype(np.float32)
-
-
-def stereo_to_segment(audio: np.ndarray, sr: int) -> AudioSegment:
-    y16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
-    interleaved = y16.T.reshape(-1)
-    seg = AudioSegment(
-        data=interleaved.tobytes(),
-        sample_width=2,
-        frame_rate=sr,
-        channels=2,
-    )
-    return seg
-
-
-def export_audio(audio: np.ndarray, sr: int, fmt: str) -> bytes:
-    seg = stereo_to_segment(audio, sr)
-    out_buffer = io.BytesIO()
-    fmt = fmt.lower()
-    if fmt == "wav":
-        seg.export(out_buffer, format="wav")
-    elif fmt == "mp3":
-        seg.export(out_buffer, format="mp3", bitrate="192k")
-    else:
-        raise ValueError("Unsupported format: " + fmt)
-    return out_buffer.getvalue()
-
-# ---------- Psychoacoustic Frequency Shifting ----------
-
-def freq_shift_ssb_raw(x: np.ndarray, sr: int, f_shift: float) -> np.ndarray:
-    """Single-sideband frequency shifting using analytic signal (Hilbert)."""
-    analytic = hilbert(x)
-    t = np.arange(x.shape[0], dtype=np.float64) / float(sr)
-    y = np.real(analytic * np.exp(1j * 2.0 * np.pi * f_shift * t))
-    return y.astype(np.float32)
-
-
-def freq_shift_psychoacoustic(x: np.ndarray, sr: int, f_shift: float, preserve_bass_hz: float = 150.0) -> np.ndarray:
-    """Frequency-shift with low-frequency anchoring below preserve_bass_hz (Hz)."""
-    y = freq_shift_ssb_raw(x, sr, f_shift)
-    # Low-shelf preserve: replace shifted bass with original bass to avoid phase blur
-    if preserve_bass_hz > 0:
-        sos_low = butter(4, preserve_bass_hz / (sr / 2), 'low', output='sos')
-        bass_orig = sosfilt(sos_low, x)
-        bass_shift = sosfilt(sos_low, y)
-        y = y - bass_shift + bass_orig
-    return y.astype(np.float32)
-
-
-def subtle_neural_modulation(base_offset_hz: float, sr: int, n: int, depth=0.02, rate_hz=0.2) -> np.ndarray:
-    """Micro-LFO around base offset for more organic entrainment."""
-    t = np.arange(n) / sr
-    return (base_offset_hz * (1.0 + depth * np.sin(2 * np.pi * rate_hz * t))).astype(np.float32)
-
-
-def apply_timevarying_shift(x: np.ndarray, sr: int, offset_hz_t: np.ndarray, preserve_bass_hz: float = 150.0) -> np.ndarray:
-    """Time-varying frequency shift using integrated phase of offset(t)."""
-    analytic = hilbert(x)
-    phase = 2 * np.pi * np.cumsum(offset_hz_t.astype(np.float64)) / sr
-    y = np.real(analytic * np.exp(1j * phase)).astype(np.float32)
-    if preserve_bass_hz > 0:
-        sos_low = butter(4, preserve_bass_hz / (sr / 2), 'low', output='sos')
-        bass_orig = sosfilt(sos_low, x)
-        bass_shift = sosfilt(sos_low, y)
-        y = y - bass_shift + bass_orig
-    return y
-
-# ---------- Perceptual Mix Utilities ----------
-
-def spectral_tilt(x: np.ndarray, sr: int, gain_db_per_oct: float = -1.5) -> np.ndarray:
-    """Apply gentle spectral tilt (approx) to rebalance brightness after shifting."""
-    n = x.shape[0]
-    X = np.fft.rfft(x)
-    freqs = np.fft.rfftfreq(n, 1.0 / sr)
-    # Avoid zero; reference 1 kHz
-    ref = 1000.0
-    with np.errstate(divide='ignore', invalid='ignore'):
-        tilt = (np.maximum(freqs, 1.0) / ref) ** (gain_db_per_oct / 6.0)
-    Y = X * tilt
-    y = np.fft.irfft(Y, n)
-    return y.astype(np.float32)
-
-
-def perceptual_normalize(x: np.ndarray, target_rms: float = 0.05) -> np.ndarray:
-    rms = float(np.sqrt(np.mean(x ** 2))) + 1e-12
-    return (x * (target_rms / rms)).astype(np.float32)
-
-
-def isochronic_modulation(x: np.ndarray, sr: int, freq_hz: float, depth: float = 0.5) -> np.ndarray:
-    t = np.arange(x.shape[0]) / sr
-    env = (1 - depth) + depth * (0.5 * (1 + np.sin(2 * np.pi * freq_hz * t)))
-    return (x * env.astype(np.float32)).astype(np.float32)
-
-# ---------- Lightweight Spatialization (Synthetic HRTF / Crossfeed) ----------
-
-def synthetic_spatialize(stereo: np.ndarray, sr: int, angle_deg: float = 15.0, crossfeed: float = 0.12, delay_ms: float = 0.25) -> np.ndarray:
-    """Very lightweight spatialization: small interaural delay + crossfeed.
-    This is *not* a true HRTF but adds some width and externalization.
-    """
-    n = stereo.shape[-1]
-    out = stereo.copy()
-    delay = int(sr * delay_ms / 1000.0)
-    if delay > 0 and delay < n:
-        # Interaural time difference
-        L = np.pad(out[0], (delay, 0))[:n]
-        R = np.pad(out[1], (0, delay))[delay:delay + n]
-        out = np.stack([L, R], axis=0)
-    # Gentle crossfeed
-    out[0] = (out[0] + crossfeed * out[1]).astype(np.float32)
-    out[1] = (out[1] + crossfeed * out[0]).astype(np.float32)
-    return normalize_peak(out, 0.98)
-
-# ---------- Visualization ----------
-
-def plot_fft(signal: np.ndarray, sr: int, title: str):
-    n = len(signal)
-    win = np.hanning(n)
-    X = np.fft.rfft(signal * win)
-    freqs = np.fft.rfftfreq(n, d=1.0 / sr)
-    mag = np.abs(X) + 1e-12
-    plt.figure(figsize=(7, 3))
-    plt.semilogy(freqs, mag)
-    plt.xlim(0, 2000)
-    plt.xlabel("Frequency [Hz]")
-    plt.ylabel("Magnitude")
-    plt.title(title)
-    st.pyplot(plt.gcf())
-    plt.close()
-
-
-def plot_spectrogram(x: np.ndarray, sr: int, title: str):
-    f, t, Zxx = stft(x, fs=sr, nperseg=1024, noverlap=768)
-    fig = go.Figure(data=go.Heatmap(
-        x=t, y=f, z=20 * np.log10(np.abs(Zxx) + 1e-9), colorscale="Viridis"))
-    fig.update_layout(title=title, xaxis_title="Time [s]", yaxis_title="Freq [Hz]", yaxis_type="log")
-    st.plotly_chart(fig, use_container_width=True)
 
 # ---------- UI ----------
 st.set_page_config(page_title="Binaural Beats Generator (Enhanced)", page_icon="🎧", layout="wide")
