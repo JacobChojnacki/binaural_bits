@@ -1,174 +1,149 @@
-# binaural_bits
+# Binaural Bits
 
+Adds a binaural beat to any recording, plays it live in the browser, and measures what each ear receives.
 
-# 🎧 Binaural Bits
+![A landscape of lines sweeps between the left ear, in blue, and the right ear, in yellow, while the loudness in each ear stays level. When both channels are mixed, the landscape stops and the loudness starts to pulse.](docs/studio.gif)
 
-**AI-powered binaural beats generator and neural audio interface**
+*The studio, slowed down. First both ears are kept apart, as with headphones. Then both channels are mixed into one, and the beat moves from between the ears into the sound itself.*
 
-Binaural Bits transforms any audio track into a **high-fidelity brainwave entrainment experience**.
-It leverages **Hilbert-based single-sideband frequency shifting (SSB)**, **psychoacoustic bass anchoring**,
-and **biologically-inspired micro-modulation** to generate phase-coherent binaural or isochronic beats aligned
-with EEG frequency bands (Delta, Theta, Alpha, Beta, Gamma).
+First version: October 2025. Rewritten in December 2026.
 
-The project is implemented in **Python**, runs via **Streamlit**, and is designed for both **research and practical relaxation use**.
+## What a binaural beat is
 
----
+Play a steady 398 Hz tone to the left ear and a steady 402 Hz tone to the right ear. Neither tone changes, yet most listeners hear a slow pulse, four times a second. The pulse is not in the sound. It appears where the brain compares the two ears, so it needs headphones.
 
-## 🧠 Overview
+The same can be done with music. This project moves part of a recording down by half of the beat in the left ear and up by the other half in the right ear. The rest of the recording stays as it was.
 
-Binaural Bits applies controlled frequency offsets between the left and right audio channels using
-a **complex analytic signal model** (Hilbert transform).
-This offset (Δf) produces perceptual **binaural beats**, corresponding to specific neural rhythms:
+## Try it
 
-| EEG Band | Frequency (Hz) | Associated Mental State |
-|-----------|----------------|-------------------------|
-| Delta | 0.5–4 | Deep sleep, regeneration |
-| Theta | 4–8 | Meditation, creativity |
-| Alpha | 8–12 | Relaxed focus |
-| Beta | 12–30 | Alertness, attention |
-| Gamma | 30–80 | Peak cognition, flow |
+The project needs [uv](https://docs.astral.sh/uv/) and headphones.
 
-Unlike traditional generators that use simple sine tones,
-Binaural Bits works with **real music, ambient soundscapes, or any uploaded audio track**,
-preserving natural spatiality and musical fidelity.
+```bash
+git clone https://github.com/JacobChojnacki/binaural_bits
+cd binaural_bits
+uv run binaural studio
+```
 
----
+The studio opens in the browser. It has three built-in sounds and also plays files from the computer, which are not sent anywhere. The beat can be changed while the sound is playing.
 
-## 🚀 Quick Start (Conda + Streamlit)
+Recordings can also be processed from the command line:
 
-### 1. Create environment
-`conda create -n binaural-bits python=3.12 -y`
+```bash
+uv run binaural render song.flac -o song-10hz.flac --beat 10     # a steady beat of 10 Hz
+uv run binaural render song.flac -o glide.mp3 --beat 14:6        # from 14 Hz down to 6 Hz
+uv run binaural render pad -o pad.wav --beat 4                   # a built-in sound, no file needed
+uv run binaural measure pad.wav                                  # what is in the result
+```
 
-`conda activate binaural-bits`
+WAV, FLAC, OGG and MP3 files work without installing anything else. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
 
-### Install all developer tools
-`pip install -e ".[dev]"`
+<details>
+<summary><b>Use from Python</b></summary>
 
-`conda install -c conda-forge ffmpeg`
+```python
+from pathlib import Path
 
+from binaural_bits import BeatPath, FileSource, RenderConfig, measure, render, synthesise
 
-### Launch Streamlit app (from project root)
-`streamlit run pages/home.py`
+result = render(synthesise("pad", 20), RenderConfig(BeatPath.constant(10)))
+reading = measure(result.audio, result.sample_rate)
+print(reading.beat_hz, reading.strength)
+```
 
+`render_file` does the same from file to file, block by block.
+</details>
 
----
+## How it works
 
-## 🧩 Key Features
+1. A filter takes out the sounds between 150 and 1500 Hz. Bass below that range stays untouched. Above it, a shift would add no beat, because the ears lose track of such fast vibrations.
+2. Everything in that range is moved by the same number of hertz: down in the left ear, up in the right ear.
+3. The untouched part is added back. If the result would be too loud for the file, both ears are turned down by the same amount.
 
-### 🎚 True Hilbert-SSB Frequency Shifting
+<details>
+<summary><b>In more depth</b></summary>
 
-* Precise, linear frequency translation of the right channel by Δf (e.g., 10 Hz).
-* Preserves temporal structure and avoids aliasing or AM artifacts.
-* Achieves perfect interaural phase coherence — essential for true binaural entrainment.
+**The shift.** The band is extracted as an analytic signal `b` with a pair of linear-phase FIR filters (Kaiser window, 60 dB, 60 Hz transitions). Each ear receives `x − Re(b) + Re(b·e^{jφ})`, where `φ` is the integral of its share of the beat frequency. With `φ = 0` the output equals the input, and everything outside the band passes through unchanged. This is single-sideband modulation: every partial moves by the same number of hertz. A pitch shift would multiply the frequencies instead, and each partial would then beat at a different rate.
 
-### 🎵 Psychoacoustic Bass Preservation
+**Changing beats.** `BeatPath` describes the beat as straight lines between points in time and integrates it exactly, so the phase does not depend on block size and does not drift.
 
-* Automatically restores low frequencies (<150 Hz) from the original mix.
-* Prevents stereo image drift and perceptual “floating” caused by low-end phase offsets.
-* Ensures stable, natural bass anchoring — critical for comfort and realism.
+**Long files.** The filters run as overlap-save convolution and carry their state from block to block. A test checks that the result is the same for any block size.
 
-### 🌊 Subtle Neural Modulation (Micro-LFO)
+**In the browser.** The studio builds the same shifter from standard Web Audio nodes: three convolvers, two oscillators a quarter cycle apart, and gains. A test renders sound in Chromium and compares it with the Python version sample by sample.
 
-* Introduces tiny, slow oscillations in Δf (±2%, ~0.2 Hz).
-* Mimics biological variability in EEG rhythms and prevents habituation.
-* Produces an organic, “breathing” sound texture.
+**Known limits.** Sounds in the 60 Hz wide edges of the band are only partly shifted, so they pulse slightly in each ear. Sounds panned to one side have no partner in the other ear and do not beat; `--carrier shared` gives both ears the same signal inside the band, at the cost of a narrower stereo image.
+</details>
 
-### 💓 Isochronic Pulsation Layer
+## Checking the result
 
-* Optional amplitude modulation at Δf frequency for **mono-compatible** entrainment.
-* Combines phase-based (binaural) and amplitude-based (isochronic) pathways for stronger neural coupling.
+`binaural measure` reads any stereo recording and looks for the beat without knowing how the recording was made. This is a 30-second file rendered with `--beat 10`:
 
-### 🪐 Lightweight Spatialization
+```text
+Binaural beat                   10.00 Hz (right ear higher)
+Strength                        0.96  (0 none, 1 perfect)
+Pulse in the left ear alone     0.00
+Pulse in the right ear alone    0.00
+Left ear minus right ear        0.0 dB
+```
 
-* Adds minimal **interaural delay (~0.25 ms)** and **crossfeed (~12%)**.
-* Creates a realistic, externalized stereo image without heavy HRTF convolution.
+Two numbers matter most. *Strength* says how steadily the two ears drift apart and meet again. *Pulse in one ear alone* should stay near zero: if it is high, the beat is an ordinary change of loudness, which also works on loudspeakers.
 
-### 🎛 Perceptual Sweetening
+![Requested beat as a line, held at 14 hertz and then falling to 5 hertz, with measured points lying on it.](docs/glide.png)
 
-* Gentle **spectral tilt** (–1.5 dB/octave) to rebalance brightness after shifting.
-* **RMS loudness normalization** to maintain comfortable listening levels.
-* **Soft clipping and fade-in/out** to ensure a clean, artifact-free output.
+<details>
+<summary><b>How the measurement works</b></summary>
 
-### 📊 Visualization & Analysis
+The recording is split into 24 bands with gammatone filters, which imitate the inner ear. In each band the left channel is compared with the right one as a complex product whose angle is the phase difference between the ears. A binaural beat turns that angle at a constant rate. The rate is read from the spectrum of the product, and the strength is its coherence: 1 means that the ears carry the same signal apart from the rotation.
+</details>
 
-* Interactive **FFT** and **Spectrogram** (STFT) plots before/after processing.
-* Real-time **BPM detection** and synchronization to rhythm when available.
+## Which sounds carry the beat
 
----
+The next picture comes from a small computer model of hearing, listening to noise with a beat of 2 Hz. Yellow marks moments when both ears match, dark blue moments when they do not.
 
-## 🧬 Scientific Background
+![Four dark patches in two seconds between 150 and about 1000 hertz. Above and below, the picture is evenly yellow.](docs/map.png)
 
-Binaural beats arise when each ear receives a tone of slightly different frequency, e.g.:
+The beat fills the range between 150 and about 1000 Hz. Below 150 Hz nothing is shifted. Towards the top the pattern fades, although sounds up to 1500 Hz are shifted, because the model loses fine timing at high pitches, as human hearing does. The faint marks near 1500 Hz come from the edge of the shifted range.
 
-* Left: 440 Hz
-* Right: 446 Hz
-  → Brain perceives a **6 Hz oscillation**, corresponding to the *difference frequency*.
+## What is known about the effects
 
-Neurons in the **superior olivary complex** of the brainstem detect this phase difference,
-and neural firing patterns synchronize to that rhythm — a process known as **frequency following response (FFR)**.
+Binaural beats are often sold as a way to sleep, focus or relax. The evidence is mixed:
 
-By aligning Δf with EEG bands (e.g. 10 Hz → Alpha), Binaural Bits promotes
-entrainment of cortical oscillations toward desired mental states such as relaxation, focus, or creativity.
+- The beat itself is a well-documented effect of hearing. People stop noticing timing differences between the ears for pure tones just above 1400 Hz ([Brughera et al., 2013](https://doi.org/10.1121/1.4795778)).
+- A review of 14 studies asked whether binaural beats make brain waves follow them. Five studies supported the idea, eight contradicted it and one was mixed ([Ingendoh et al., 2023](https://doi.org/10.1371/journal.pone.0286023)).
+- In a controlled experiment, ordinary beats drove the brain's response more strongly than binaural ones, and neither changed mood ([Orozco Perez et al., 2020](https://doi.org/10.1523/ENEURO.0232-19.2020)).
+- A meta-analysis of 22 studies reported a medium effect on memory, attention, anxiety and pain ([Garcia-Argibay et al., 2019](https://doi.org/10.1007/s00426-018-1066-8)).
 
+This project is for listening and learning. It is not a medical device.
 
-## 🧩 Example Workflow
+**Listening safely.** Start at a low volume. Do not listen while driving. The studio shows fast beats in slow motion, because fast flicker can be harmful to people with photosensitive epilepsy.
 
-1. Launch the app via Streamlit.
-2. Upload an audio file or provide a YouTube URL.
-3. Choose a **neural target** (e.g., Alpha = 10.5 Hz).
-4. Adjust psychoacoustic settings (mix ratio, bass cutoff, modulation depth).
-5. Preview FFT/spectrogram results and export WAV or MP3.
+## Inside the repository
 
+```text
+src/binaural_bits/
+  beats.py       beat frequency over time
+  dsp/           filters and processing stages
+  render.py      recording in, recording with a beat out
+  measure.py     finds the beat in a finished recording
+  hearing/       model of the inner ear and of the comparison between ears
+  synth.py       built-in sounds, generated from scratch
+  studio/        the browser studio and its local server
+  figures/       the still pictures on this page
+scripts/film.py  films the studio for the animation above
+tests/           Python and JavaScript tests
+```
 
-## 🧠 Why It’s Different
+```bash
+uv run pytest                      # Python tests
+node --test tests/dsp.test.mjs     # JavaScript tests
+uv run binaural figures            # redraw the pictures
+```
 
-| Aspect             | Typical Binaural App  | Binaural Bits                    |
-| ------------------ | --------------------- | -------------------------------- |
-| Signal generation  | Pure sine oscillators | Real music, wideband shifting    |
-| Frequency shift    | Simple AM/FM          | Hilbert-based SSB (linear phase) |
-| Bass handling      | Fully shifted         | Psychoacoustic bass anchoring    |
-| Modulation         | Static Δf             | Micro-LFO organic modulation     |
-| Mono compatibility | Poor                  | Optional isochronic layer        |
-| Comfort            | Fatiguing             | Spectrally balanced & normalized |
-| Visualization      | None                  | FFT, STFT, BPM-aware display     |
+The tests that compare the browser with Python need Chromium: `uv sync --group film`, then `uv run playwright install chromium`. Without it they are skipped.
 
----
+## Sources
 
-## 🧠 Suggested EEG Modes
+- L. A. Jeffress, *A place theory of sound localization*, 1948. [doi:10.1037/h0061495](https://doi.org/10.1037/h0061495)
+- B. R. Glasberg, B. C. J. Moore, *Derivation of auditory filter shapes from notched-noise data*, 1990. [doi:10.1016/0378-5955(90)90170-T](https://doi.org/10.1016/0378-5955(90)90170-T)
+- J. Breebaart, S. van de Par, A. Kohlrausch, *Binaural processing model based on contralateral inhibition. I. Model structure*, 2001. [doi:10.1121/1.1383297](https://doi.org/10.1121/1.1383297)
 
-| Mode               | Δf (Hz) | Use Case               |
-| ------------------ | ------- | ---------------------- |
-| Deep Sleep (Delta) | 2–3     | Night relaxation       |
-| Meditation (Theta) | 5–7     | Calm, meditative state |
-| Focus (Alpha)      | 9–11    | Study or work          |
-| Alertness (Beta)   | 15–20   | Active engagement      |
-| Peak Flow (Gamma)  | 35–40   | Creativity, insight    |
-
----
-
-## 🧩 Example Output
-
-* Input: ambient.wav
-* Selected mode: **Alpha (10 Hz)**
-* Output: *stereo binaural track* with Δf = 10 Hz offset
-* Export format: WAV or MP3 (requires FFmpeg)
-* Listening recommendation: **stereo headphones, eyes closed**
-
----
-
-## ⚠️ Disclaimer
-
-Binaural Bits is a **research and relaxation tool**, not a medical or therapeutic device.
-Use responsibly with stereo headphones.
-Do **not** use while driving or operating machinery.
-Individual responses vary — this software is provided *as is* for educational and experimental use.
-
----
-
-## 📬 Contact
-
-**Author:** Jakub Chojnacki \
-**Email:** []() \
-**Homepage:** [github.com/jacobchojnacki/binaural-bits](https://github.com/jacobchojnacki/binaural-bits)
-
----
+Every sound in this repository is generated by its own code. The typeface is [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk), under the SIL Open Font License.
