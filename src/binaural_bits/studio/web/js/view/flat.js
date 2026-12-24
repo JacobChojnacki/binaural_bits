@@ -24,7 +24,7 @@ export class FlatLandscape {
     const { width, height } = fit(this.canvas, 1);
     context.clearRect(0, 0, width, height);
     const horizon = height * (0.34 - shift[1] / 3);
-    const floor = height * 0.94;
+    const floor = height * 0.88;
 
     for (let row = 0; row < ROWS; row++) {
       const near = row / (ROWS - 1);
