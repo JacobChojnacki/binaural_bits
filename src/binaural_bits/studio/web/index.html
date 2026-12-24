@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binaural Bits</title>
+<meta name="description" content="Hear and see how two steady sounds, one in each ear, turn into a beat.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0c12'/><path d='M4 16q4-14 8 0t8 0' fill='none' stroke='%233f8cff' stroke-width='3'/><path d='M12 16q4-14 8 0t8 0' fill='none' stroke='%23f6c91c' stroke-width='3'/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section class="stage">
+    <canvas id="landscape" role="img" aria-label="A landscape of lines. Its ridges sweep between the left ear, in blue, and the right ear, in yellow."></canvas>
+    <header>
+      <p class="name">Binaural Bits</p>
+      <h1>A beat that neither ear receives</h1>
+      <p class="lead">Each ear gets a steady sound, a few hertz apart from the other. The pulse appears only where the brain compares the two. Headphones are needed.</p>
+    </header>
+    <div class="desk">
+      <div class="ears"><span>Left ear</span><span id="speed"></span><span>Right ear</span></div>
+      <div class="traces">
+        <figure><canvas id="trace-left"></canvas><figcaption>Loudness, left ear</figcaption></figure>
+        <figure><canvas id="trace-match"></canvas><figcaption>Match between the ears</figcaption></figure>
+        <figure><canvas id="trace-right"></canvas><figcaption>Loudness, right ear</figcaption></figure>
+      </div>
+      <p id="caption" aria-live="polite"></p>
+      <div class="controls">
+        <button id="play" class="primary" aria-pressed="false">Play</button>
+        <label class="slider">
+          <span>Beat <output id="beat-value" for="beat">4.0 Hz</output></span>
+          <input id="beat" type="range" min="0" max="30" step="0.1" value="4" autocomplete="off">
+        </label>
+        <fieldset>
+          <legend>Listen</legend>
+          <label><input type="radio" name="mode" value="ears" checked autocomplete="off"><span>Two ears</span></label>
+          <label><input type="radio" name="mode" value="mixed" autocomplete="off"><span>Mixed</span></label>
+          <label><input type="radio" name="mode" value="original" autocomplete="off"><span>Original</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Sound</legend>
+          <label><input type="radio" name="sound" value="chords" checked autocomplete="off"><span>Chords</span></label>
+          <label><input type="radio" name="sound" value="noise" autocomplete="off"><span>Noise</span></label>
+          <label><input type="radio" name="sound" value="tone" autocomplete="off"><span>Tone</span></label>
+          <label class="file"><input type="file" id="file" accept="audio/*"><span id="file-name">Open a file</span></label>
+        </fieldset>
+        <label class="slider small">
+          <span>Volume</span>
+          <input id="volume" type="range" min="0" max="1" step="0.01" value="0.77" autocomplete="off">
+        </label>
+        <button id="save">Save WAV</button>
+      </div>
+      <p id="message" role="status"></p>
+    </div>
+  </section>
+
+  <section class="text">
+    <h2>How to read the picture</h2>
+    <div class="columns">
+      <p>Every line is one pitch: low notes in front, high notes at the back. The position on a line is the time difference between the ears, two thousandths of a second at most. The height shows how well the two ears match at that difference.</p>
+      <p>A sound that reaches both ears at once stands in the middle. If one ear is slightly higher in pitch, the match moves steadily to one side, starts again, and repeats. That repetition is the binaural beat.</p>
+      <p>The picture is calculated from the sound that is playing. It is a simplified version of a model proposed by <a href="https://doi.org/10.1037/h0061495">Jeffress in 1948</a>. Fast beats are shown in slow motion, because fast flicker can be harmful to people with photosensitive epilepsy.</p>
+    </div>
+  </section>
+
+  <section class="text">
+    <h2>What is known about the effects</h2>
+    <div class="columns">
+      <p>The beat is a well-documented effect of hearing. It relies on fine timing that the ears lose just above <a href="https://doi.org/10.1121/1.4795778">1400 Hz</a>, so only sounds between 150 and 1500 Hz are shifted here.</p>
+      <p>Whether it changes brain activity is not settled. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
+      <p>This is a tool for listening and learning, not a medical device. Files opened here stay on this device.</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
