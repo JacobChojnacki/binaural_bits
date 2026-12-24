@@ -63,7 +63,11 @@ fieldset input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 fieldset span { display: flex; align-items: center; min-height: 42px; padding: 0 14px; font-size: 14px; font-weight: 600; color: var(--soft); white-space: nowrap; }
 fieldset input:checked + span { background: var(--ink); color: var(--ground); }
 fieldset input:focus-visible + span { outline: 3px solid var(--right); outline-offset: -3px; }
-.file span { display: block; line-height: 42px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.open { position: relative; }
+.open input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.open span { display: block; max-width: 190px; padding: 0 20px; border: 1px solid var(--right); border-radius: 22px; line-height: 42px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.open:hover span { background: var(--panel); }
+.open input:focus-visible + span { outline: 3px solid var(--right); outline-offset: 3px; }
 
 .text { padding: 56px var(--side); border-top: 1px solid var(--line); }
 h2 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.15; letter-spacing: -0.01em; margin-bottom: 20px; }
@@ -76,6 +80,7 @@ h2 { font-size: clamp(24px, 2.6vw, 32px); line-height: 1.15; letter-spacing: -0.
     .ears, #speed { font-size: 14px; }
   .lead { font-size: 15px; }
   .traces { gap: 12px; }
+  .slider:not(.small) { flex-basis: 100%; }
   fieldset { flex: 1 1 100%; }
   fieldset label { flex: 1 1 auto; }
   fieldset span { flex: 1; justify-content: center; padding: 0 8px; text-align: center; }

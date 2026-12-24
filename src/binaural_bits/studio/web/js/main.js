@@ -36,7 +36,7 @@ const format = (value) => value.toFixed(1).replace(/\.0$/, "");
 function describe() {
   $("beat-value").textContent = `${state.beat.toFixed(1)} Hz`;
   $("beat").setAttribute("aria-valuetext", `${state.beat.toFixed(1)} hertz`);
-  $("caption").textContent = engine || state.playing ? CAPTIONS[state.mode]() : "Put on headphones and press Play. Start at a low volume.";
+  $("caption").textContent = engine || state.playing ? CAPTIONS[state.mode]() : "Put on headphones, then press Play or open a song. Start at a low volume.";
   const slower = state.playing && state.mode === "ears" ? state.beat / speed() : 1;
   $("speed").textContent = slower > 1.05 ? `Picture slowed down ${format(slower)} times` : "";
   $("play").textContent = state.playing ? "Pause" : "Play";
@@ -195,7 +195,7 @@ $("volume").addEventListener("input", (event) => {
 document.querySelectorAll("[name=sound]").forEach((input) =>
   input.addEventListener("change", () => {
     state.sound = input.value;
-    $("file-name").textContent = "Open a file";
+    $("file-name").textContent = "Open a song";
     start();
   }),
 );

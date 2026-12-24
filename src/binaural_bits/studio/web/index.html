@@ -15,7 +15,7 @@
     <header>
       <p class="name">Binaural Bits</p>
       <h1>A beat that neither ear receives</h1>
-      <p class="lead">Each ear gets a steady sound, a few hertz apart from the other. The pulse appears only where the brain compares the two. Headphones are needed.</p>
+      <p class="lead">Each ear gets a steady sound, a few hertz apart from the other. The pulse appears only where the brain compares the two. Any song can carry it. Headphones are needed.</p>
     </header>
     <div class="desk">
       <div class="ears"><span>Left ear</span><span id="speed"></span><span>Right ear</span></div>
@@ -27,6 +27,7 @@
       <p id="caption" aria-live="polite"></p>
       <div class="controls">
         <button id="play" class="primary" aria-pressed="false">Play</button>
+        <label class="open"><input type="file" id="file" accept="audio/*"><span id="file-name">Open a song</span></label>
         <label class="slider">
           <span>Beat <output id="beat-value" for="beat">4.0 Hz</output></span>
           <input id="beat" type="range" min="0" max="30" step="0.1" value="4" autocomplete="off">
@@ -38,11 +39,10 @@
           <label><input type="radio" name="mode" value="original" autocomplete="off"><span>Original</span></label>
         </fieldset>
         <fieldset>
-          <legend>Sound</legend>
+          <legend>Built-in sound</legend>
           <label><input type="radio" name="sound" value="chords" checked autocomplete="off"><span>Chords</span></label>
           <label><input type="radio" name="sound" value="noise" autocomplete="off"><span>Noise</span></label>
           <label><input type="radio" name="sound" value="tone" autocomplete="off"><span>Tone</span></label>
-          <label class="file"><input type="file" id="file" accept="audio/*"><span id="file-name">Open a file</span></label>
         </fieldset>
         <label class="slider small">
           <span>Volume</span>
