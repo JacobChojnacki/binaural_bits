@@ -1,7 +1,18 @@
 import numpy as np
 import pytest
 
-from binaural_bits import ArraySource, Band, BeatPath, Carrier, RenderConfig, Split, render, synthesise
+from binaural_bits import (
+    ArraySource,
+    Band,
+    BeatPath,
+    Carrier,
+    QuietTone,
+    RenderConfig,
+    Split,
+    measure,
+    render,
+    synthesise,
+)
 from binaural_bits.dsp.kernels import analytic_band
 from binaural_bits.errors import ConfigError
 from binaural_bits.render import stream
@@ -88,3 +99,28 @@ def test_band_must_fit_the_sample_rate():
 def test_pulse_depth_is_checked(tone):
     with pytest.raises(ConfigError):
         render(tone, RenderConfig(BeatPath.constant(5), pulse=1.5))
+
+
+def test_a_quiet_tone_leaves_the_recording_alone(noise):
+    config = RenderConfig(BeatPath.constant(6), tone=QuietTone(250, -30), fade=0)
+    added = render(noise, config).audio - noise.audio
+    assert np.abs(added).max() == pytest.approx(10 ** (-30 / 20), rel=1e-3)
+    assert peak_frequency(added[0]) == pytest.approx(247, abs=0.05)
+    assert peak_frequency(added[1]) == pytest.approx(253, abs=0.05)
+    reading = measure(added, SR)
+    assert reading.beat_hz == pytest.approx(6, abs=0.02)
+    assert max(reading.left_pulse, reading.right_pulse) < 0.01
+
+
+@pytest.mark.parametrize("block", [977, 1 << 20])
+def test_a_quiet_tone_does_not_depend_on_the_block_size(noise, block):
+    config = RenderConfig(BeatPath.glide(12, 3, 6), tone=QuietTone())
+    whole = np.concatenate(list(stream(noise, config)), axis=1)
+    pieces = np.concatenate(list(stream(noise, config, block)), axis=1)
+    assert pieces == pytest.approx(whole, abs=1e-6)
+
+
+@pytest.mark.parametrize("tone", [(20, -30), (3000, -30), (250, 0), (250, float("nan"))])
+def test_impossible_tones_are_refused(tone):
+    with pytest.raises(ConfigError):
+        QuietTone(*tone)

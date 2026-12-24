@@ -15,11 +15,12 @@ from rich.table import Table
 from binaural_bits.audio import AudioSource, FileSource, load
 from binaural_bits.beats import BeatPath
 from binaural_bits.dsp.kernels import Band
+from binaural_bits.dsp.stages import QuietTone
 from binaural_bits.errors import BinauralError
 from binaural_bits.measure import Measurement, measure
 from binaural_bits.render import RenderConfig, render_file
 from binaural_bits.synth import RECIPES, synthesise
-from binaural_bits.types import Carrier, Split
+from binaural_bits.types import Carrier, Method, Split
 
 app = typer.Typer(help="Add a binaural beat to a recording, and measure it.", no_args_is_help=True)
 console = Console()
@@ -48,6 +49,11 @@ def render_command(
     source: Source,
     output: Annotated[Path, typer.Option("--output", "-o", help="WAV, FLAC, OGG or MP3.")],
     beat: Annotated[str, typer.Option(help="Beat in Hz: 10, or 14:6 to glide over the recording.")] = "10",
+    method: Annotated[
+        Method, typer.Option(help="Shift the recording itself, or add a quiet tone under it.")
+    ] = Method.SHIFT,
+    tone_hz: Annotated[float, typer.Option(help="Pitch of the quiet tone.")] = 250.0,
+    tone_level: Annotated[float, typer.Option(help="Peak level of the quiet tone, in dB.")] = -30.0,
     low: Annotated[float, typer.Option(help="Leave everything below this frequency alone.")] = 150.0,
     high: Annotated[float, typer.Option(help="Leave everything above this frequency alone.")] = 1500.0,
     split: Annotated[Split, typer.Option(help="Which ear is shifted.")] = Split.SYMMETRIC,
@@ -62,7 +68,8 @@ def render_command(
     with _readable_errors():
         audio = _open(source, seconds)
         path = BeatPath.parse(beat, audio.frames / audio.sample_rate)
-        config = RenderConfig(path, Band(low, high), split, carrier, pulse)
+        tone = QuietTone(tone_hz, tone_level) if method is Method.TONE else None
+        config = RenderConfig(path, Band(low, high), split, carrier, pulse, tone=tone)
         with Progress(console=console, transient=True) as bar:
             task = bar.add_task("Rendering", total=1.0)
             report = render_file(

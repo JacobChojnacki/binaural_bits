@@ -17,7 +17,7 @@ from scipy import fft
 from binaural_bits.beats import BeatPath
 from binaural_bits.dsp.kernels import Band, analytic_band
 from binaural_bits.errors import ConfigError
-from binaural_bits.types import Carrier, ComplexSamples, SampleRate, Seconds, Split, Stereo
+from binaural_bits.types import Carrier, ComplexSamples, Decibels, Hertz, SampleRate, Seconds, Split, Stereo
 
 
 class Stage(Protocol):
@@ -95,6 +95,47 @@ class BandShifter:
             for kernel in self._spectra[size]
         )
         return real, imag
+
+
+@dataclass(frozen=True, slots=True)
+class QuietTone:
+    """The loudness and the pitch of a tone that is added under a recording."""
+
+    frequency: Hertz = 250.0
+    level: Decibels = -30.0
+    """Peak level, where 0 dB is the loudest sound that a file can hold."""
+
+    def __post_init__(self) -> None:
+        if not 60.0 <= self.frequency <= 1400.0:
+            raise ConfigError("the tone must be between 60 and 1400 Hz, where the ears follow fine timing")
+        if not -80.0 <= self.level <= -6.0:
+            raise ConfigError("the tone level must be between -80 and -6 dB")
+
+    @property
+    def amplitude(self) -> float:
+        return float(10 ** (self.level / 20))
+
+
+@dataclass(slots=True)
+class ToneAdder:
+    """Add one steady tone to each ear, a beat apart, and leave the recording as it is."""
+
+    beat: BeatPath
+    sample_rate: SampleRate
+    tone: QuietTone = field(default_factory=QuietTone)
+    split: Split = Split.SYMMETRIC
+    _position: int = field(default=0, init=False)
+
+    @property
+    def latency(self) -> int:
+        return 0
+
+    def process(self, block: Stereo) -> Stereo:
+        times = np.arange(self._position, self._position + block.shape[1]) / self.sample_rate
+        self._position += block.shape[1]
+        turns = self.tone.frequency * times + np.outer(self.split.weights, self.beat.cycles(times))
+        added = self.tone.amplitude * np.sin(2 * np.pi * (turns % 1.0))
+        return np.asarray(block + added, dtype=np.float32)
 
 
 @dataclass(slots=True)

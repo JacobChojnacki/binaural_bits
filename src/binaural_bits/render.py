@@ -12,7 +12,7 @@ import soundfile as sf
 from binaural_bits.audio import BLOCK, ArraySource, AudioSource
 from binaural_bits.beats import BeatPath
 from binaural_bits.dsp.kernels import Band
-from binaural_bits.dsp.stages import BandShifter, Chain, Fade, Pulse, Stage
+from binaural_bits.dsp.stages import BandShifter, Chain, Fade, Pulse, QuietTone, Stage, ToneAdder
 from binaural_bits.errors import AudioError
 from binaural_bits.types import Carrier, Decibels, SampleRate, Seconds, Split, Stereo
 
@@ -32,14 +32,20 @@ class RenderConfig:
     carrier: Carrier = Carrier.STEREO
     pulse: float = 0.0
     fade: Seconds = 0.02
+    tone: QuietTone | None = None
+    """When set, the beat comes from this tone, and the recording itself is not shifted."""
 
     def chain(self, sample_rate: SampleRate, frames: int) -> Chain:
-        shifter = BandShifter(self.beat, sample_rate, self.band, self.split, self.carrier)
-        stages: list[Stage] = [shifter]
+        first: Stage
+        if self.tone is None:
+            first = BandShifter(self.beat, sample_rate, self.band, self.split, self.carrier)
+        else:
+            first = ToneAdder(self.beat, sample_rate, self.tone, self.split)
+        stages: list[Stage] = [first]
         if self.pulse > 0:
-            stages.append(Pulse(self.beat, sample_rate, self.pulse, delay=shifter.latency))
+            stages.append(Pulse(self.beat, sample_rate, self.pulse, delay=first.latency))
         if self.fade > 0:
-            stages.append(Fade(frames, sample_rate, self.fade, delay=shifter.latency))
+            stages.append(Fade(frames, sample_rate, self.fade, delay=first.latency))
         return Chain(stages)
 
 

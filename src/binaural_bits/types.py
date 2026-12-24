@@ -37,6 +37,16 @@ class Split(StrEnum):
         return {Split.SYMMETRIC: (-0.5, 0.5), Split.LEFT: (-1.0, 0.0), Split.RIGHT: (0.0, 1.0)}[self]
 
 
+class Method(StrEnum):
+    """Where the beat comes from."""
+
+    SHIFT = "shift"
+    """The recording itself is shifted, by a different amount in each ear."""
+
+    TONE = "tone"
+    """A quiet tone is added under the recording, which stays as it was."""
+
+
 class Carrier(StrEnum):
     """What the two ears hear inside the shifted band."""
 
