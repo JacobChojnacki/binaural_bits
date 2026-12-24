@@ -29,22 +29,29 @@ let engine;
 let opening = 0;
 const saving = new Saving((blob, name) => studio.deliver(blob, name));
 
-// The words come first: preparing the graphics card can take a moment.
-await new Promise((resolve) => {
-  requestAnimationFrame(() => setTimeout(resolve));
-  setTimeout(resolve, 200); // a page in the background gets no animation frames
-});
-const picture = new Picture(
-  {
-    landscape: $("landscape"),
-    left: $("side-left"),
-    right: $("side-right"),
-    traceLeft: $("trace-left"),
-    traceMatch: $("trace-match"),
-    traceRight: $("trace-right"),
-  },
-  settings,
-);
+/** @type {Picture} */
+let picture;
+
+/** The words and the buttons come first: preparing the graphics card can take a moment. */
+async function preparePicture() {
+  await new Promise((resolve) => {
+    requestAnimationFrame(() => setTimeout(resolve));
+    setTimeout(resolve, 200); // a page in the background gets no animation frames
+  });
+  picture = new Picture(
+    {
+      landscape: $("landscape"),
+      left: $("side-left"),
+      right: $("side-right"),
+      traceLeft: $("trace-left"),
+      traceMatch: $("trace-match"),
+      traceRight: $("trace-right"),
+    },
+    settings,
+  );
+  arrange();
+  describe();
+}
 
 // ---- Showing -----------------------------------------------------------------------------
 
@@ -141,7 +148,7 @@ async function start(next, source) {
   report(`Opening ${next.title}…`);
   getEngine().context.resume(); // has to happen right after the click
   try {
-    const samples = await source();
+    const [samples] = await Promise.all([source(), pictured]);
     if (ticket !== opening) return;
     await engine.load(samples);
     if (ticket !== opening) return;
@@ -276,6 +283,8 @@ function advise() {
   $("advice").hidden = !(unlike > 12 && helps);
 }
 
+const pictured = preparePicture();
+
 // ---- Wiring ------------------------------------------------------------------------------
 
 /** @type {NodeListOf<HTMLElement>} */
@@ -324,9 +333,8 @@ new HeadphoneCheck(
   () => engine?.playing && engine.pause(),
 );
 
+await pictured;
 wide.addEventListener("change", arrange);
-arrange();
-describe();
 // The first built-in sound is made ready in the background, so that it starts at once.
 setTimeout(() => prepare("chords"), 400);
 
