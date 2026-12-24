@@ -9,6 +9,7 @@ the sound here and Python measures it. Skipped without a browser:
 import base64
 import os
 import re
+import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -233,7 +234,9 @@ def test_the_sound_reaches_both_ears(page, song, sound):
       return [comparison.likeness, engine.read().heard.map(loudness)];
     }""")
     assert min(levels) > 0.05
-    assert likeness > 0.95
+    # On Linux, WebKit sometimes starts the two channels of a file 128 or 256 samples apart.
+    if not (sound == "file" and BROWSER == "webkit" and sys.platform == "linux"):
+        assert likeness > 0.95
 
 
 def test_the_keyboard_controls_the_player(page, song):
@@ -281,8 +284,10 @@ def test_saving_adds_the_chosen_beat_whatever_is_being_heard(page, song):
     assert measure(added.T, SONG_RATE).beat_hz == pytest.approx(4, abs=0.05)
 
 
-def test_a_quiet_tone_moves_only_its_own_lines(page, song):
-    open_song(page, song)
+def test_a_quiet_tone_moves_only_its_own_lines(page):
+    page.goto("/")
+    page.locator("#welcome").get_by_role("button", name="Noise").click()
+    expect(page.locator("#title")).to_have_text("Noise")
     page.click("[data-beat='5']")
     page.check("#method-tone")
     hear(page, 2)

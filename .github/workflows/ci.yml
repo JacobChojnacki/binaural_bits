@@ -31,7 +31,11 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, firefox, webkit]
-    runs-on: ubuntu-latest
+        system: [ubuntu-latest]
+        include:
+          - browser: webkit # the closest to Safari that can be automated
+            system: macos-latest
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +43,8 @@ jobs:
       - run: uv sync --locked --group film
       - run: uv run playwright install --with-deps ${{ matrix.browser }}
       # Firefox and WebKit stay silent without a sound card, so they get an imitated one.
-      - run: |
+      - if: runner.os == 'Linux'
+        run: |
           sudo apt-get install -y pulseaudio
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink
