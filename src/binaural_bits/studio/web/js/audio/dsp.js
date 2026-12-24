@@ -2,6 +2,12 @@
 
 export const BAND = { low: 150, high: 1500, transition: 60, stopband: 60 };
 
+/** Pitch of the quiet tone, in hertz. Studies of binaural beats use tones of about this pitch. */
+export const TONE_HZ = 250;
+
+/** @param {number} level In decibels, where 0 is the loudest sound that a file can hold. */
+export const amplitude = (level) => 10 ** (level / 20);
+
 /** Zeroth-order modified Bessel function, used by the Kaiser window. */
 function bessel(x) {
   let sum = 1;

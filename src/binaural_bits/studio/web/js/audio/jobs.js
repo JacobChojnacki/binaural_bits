@@ -8,7 +8,7 @@ const SLICE = 12; // milliseconds of work between two breaths, when there is no 
  * not allowed to start workers, the job runs on the page itself, in short slices.
  *
  * @param {string} task
- * @param {{ears?: ArrayBuffer[]}} input The `ears` are handed over, not copied.
+ * @param {{ears?: ArrayBuffer[], [name: string]: unknown}} input The `ears` are handed over, not copied.
  * @param {{progress?: (done: number) => void, signal?: AbortSignal}} [options]
  * @returns {Promise<ArrayBuffer>}
  */

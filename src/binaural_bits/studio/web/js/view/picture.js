@@ -2,7 +2,7 @@
 
 import { Comparison, History, ROWS } from "../audio/analysis.js";
 import { COLOURS } from "./colours.js";
-import { EDGES, createLandscape } from "./landscape.js";
+import { createLandscape, EDGES } from "./landscape.js";
 import { drawTrace } from "./traces.js";
 
 /** The picture never sweeps faster than this, whatever the beat. Fast flicker can trigger seizures. */
@@ -12,20 +12,31 @@ const TURN = 2 * Math.PI;
 const DRIFT = 0.11; // radians to each side
 const SLOW_FRAME = 1 / 38;
 
+/**
+ * How the landscape is seen.
+ * @typedef {object} View
+ * @property {number} phase Where the beat is shown, in radians.
+ * @property {number} [drift] A small turn of the camera.
+ * @property {[number, number]} [shift] Where the middle lands on the screen.
+ */
+
 export class Picture {
   /**
    * @param {Record<string, HTMLElement>} parts landscape, left, right and the three traces.
    * @param {{beat: number, mode: string}} settings Read at every frame.
    */
   constructor(parts, settings) {
-    Object.assign(this, { parts, settings });
+    this.parts = parts;
+    this.settings = settings;
     this.calm = matchMedia("(prefers-reduced-motion: reduce)");
     this.landscape = createLandscape(parts.landscape);
     this.comparison = new Comparison();
     this.phase = 0; // of the picture, in radians
     this.drift = 0;
     this.clock = 0;
+    /** @type {[number, number]} */
     this.shift = [0, 0];
+    /** @type {[number, number]} */
     this.goal = [0, 0];
     this.engine = undefined;
     this.running = false;
@@ -89,8 +100,9 @@ export class Picture {
     }
     this.watchSpeed(gap);
     const ease = 1 - Math.exp(-elapsed * 5);
-    this.shift = this.shift.map((x, i) => x + ease * (this.goal[i] - x));
-    const settling = this.shift.some((x, i) => Math.abs(x - this.goal[i]) > 1e-3);
+    const [x, y] = this.shift;
+    this.shift = [x + ease * (this.goal[0] - x), y + ease * (this.goal[1] - y)];
+    const settling = this.shift.some((place, i) => Math.abs(place - this.goal[i]) > 1e-3);
     if (!this.calm.matches && (playing || !this.engine)) this.clock += elapsed;
     this.drift = DRIFT * Math.sin(this.clock * 0.22);
     this.paint();
@@ -112,18 +124,21 @@ export class Picture {
     const { comparison } = this;
     for (let row = 0; row < ROWS; row++) {
       comparison.level[row] = 0.55 + 0.35 * Math.sin(row * 0.55) * Math.sin(row * 0.21 + 1);
-      comparison.turnRe[row] = 1;
-      comparison.turnIm[row] = 0;
+      comparison.turning.re[row] = 1;
+      comparison.turning.im[row] = 0;
     }
     comparison.loudest = 1;
     this.phase += TURN * elapsed * (this.calm.matches ? 0 : 0.18);
   }
 
-  /** Take in what was heard up to `now`, a time on the audio clock. */
-  take(samples, sampleRate, now, elapsed) {
+  /**
+   * Take in what was heard up to `now`, a time on the audio clock.
+   * @param {import("../audio/analysis.js").Heard} sound
+   */
+  take(sound, sampleRate, now, elapsed) {
     const { beat, mode } = this.settings;
-    this.comparison.update(samples, sampleRate, 1 - Math.exp(-elapsed / 0.12));
-    this.history.update(samples, sampleRate, now);
+    this.comparison.update(sound, sampleRate, 1 - Math.exp(-elapsed / 0.12));
+    this.history.update(sound.added ?? sound.heard, sampleRate, now);
     this.heard = { time: now, cycles: this.heard.cycles + beat * (now - this.heard.time) };
     if (mode === "beat") this.phase += TURN * elapsed * this.speed;
     else this.phase = Math.atan2(Math.sin(this.phase), Math.cos(this.phase)) * Math.exp(-elapsed / 0.15);
@@ -187,10 +202,10 @@ export class Picture {
   }
 
   /** Draw one moment of a finished recording, for `scripts/film.py`. */
-  film(samples, sampleRate, now, elapsed) {
+  film(sound, sampleRate, now, elapsed) {
     this.filming = this.engine = true;
     this.shift = this.goal;
-    this.take(samples, sampleRate, now, elapsed);
+    this.take(sound, sampleRate, now, elapsed);
     this.drift = DRIFT * Math.sin((now - 6) * 0.4);
     this.paint();
   }

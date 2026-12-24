@@ -1,23 +1,37 @@
-// The offline renderer: the same arithmetic as `BandShifter` in Python.
+// The offline renderer: the same arithmetic as `BandShifter` and `ToneAdder` in Python.
 //
 // Everything here is a generator that yields its progress from 0 to 1. A worker simply runs it
 // to the end; without a worker, the page can take a breath between two steps.
 
-import { Transform, designBand } from "./dsp.js";
+import { amplitude, designBand, TONE_HZ, Transform } from "./dsp.js";
 
 const SIZE = 1 << 14;
 const FADE = 0.02;
 const CEILING = 0.98;
 
 /**
+ * How a song is changed.
+ * @typedef {object} Treatment
+ * @property {number} beat In hertz.
+ * @property {"beat" | "original" | "speakers"} [mode]
+ * @property {"shift" | "tone"} [method] Shift the song itself, or add a quiet tone under it.
+ * @property {boolean} [shared] Give both ears the same signal inside the shifted band.
+ * @property {number} [toneLevel] Peak level of the quiet tone, in decibels.
+ * @property {number} [fade] In seconds, at both ends.
+ */
+
+/**
  * @param {[Float32Array, Float32Array]} ears Replaced by the result.
  * @param {number} sampleRate
- * @param {{beat: number, mode?: "beat" | "original" | "speakers", shared?: boolean, fade?: number}} settings
+ * @param {Treatment} settings
  * @returns {Generator<number, void>}
  */
 export function* renderInPlace([left, right], sampleRate, settings) {
-  const { beat, mode = "beat", shared = false, fade = FADE } = settings;
-  if (mode !== "original") yield* shift(left, right, sampleRate, beat, shared);
+  const { beat, mode = "beat", method = "shift", shared = false, toneLevel = -30, fade = FADE } = settings;
+  if (mode !== "original") {
+    if (method === "tone") yield* addTone(left, right, sampleRate, beat, amplitude(toneLevel));
+    else yield* shift(left, right, sampleRate, beat, shared);
+  }
   if (mode === "speakers") {
     for (let i = 0; i < left.length; i++) left[i] = right[i] = (left[i] + right[i]) / 2;
   }
@@ -30,6 +44,17 @@ export function* renderInPlace([left, right], sampleRate, settings) {
     left[last] *= gain;
     right[last] *= gain;
   }
+}
+
+/** One steady tone in each ear, a beat apart. The song itself stays as it is. */
+function* addTone(left, right, sampleRate, beat, size) {
+  for (let n = 0; n < left.length; n++) {
+    const seconds = n / sampleRate;
+    left[n] += size * Math.sin(2 * Math.PI * (((TONE_HZ - beat / 2) * seconds) % 1));
+    right[n] += size * Math.sin(2 * Math.PI * (((TONE_HZ + beat / 2) * seconds) % 1));
+    if (n % SIZE === 0) yield n / left.length;
+  }
+  yield 1;
 }
 
 function* shift(left, right, sampleRate, beat, shared) {

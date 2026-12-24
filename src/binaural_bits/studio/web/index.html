@@ -5,16 +5,36 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Binaural Bits</title>
 <meta name="description" content="Add a binaural beat to any song, hear it and see it. Everything runs in the browser.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="canonical" href="https://jacobchojnacki.github.io/binaural_bits/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://jacobchojnacki.github.io/binaural_bits/">
+<meta property="og:title" content="Binaural Bits: add a binaural beat to any song">
+<meta property="og:description" content="Open a song, hear the beat and see it. Everything runs in the browser, and the song never leaves the device.">
+<meta property="og:image" content="https://jacobchojnacki.github.io/binaural_bits/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A landscape of glowing lines between the left ear, in blue, and the right ear, in yellow.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0a0c12">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0c12'/><path d='M4 16q4-14 8 0t8 0' fill='none' stroke='%233f8cff' stroke-width='3'/><path d='M12 16q4-14 8 0t8 0' fill='none' stroke='%23f6c91c' stroke-width='3'/></svg>">
 <link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="modulepreload" href="js/main.js">
 <link rel="modulepreload" href="js/settings.js">
+<link rel="modulepreload" href="js/ui/drop.js">
+<link rel="modulepreload" href="js/ui/headphones.js">
+<link rel="modulepreload" href="js/ui/keyboard.js">
+<link rel="modulepreload" href="js/ui/media.js">
+<link rel="modulepreload" href="js/ui/page.js">
+<link rel="modulepreload" href="js/ui/saving.js">
+<link rel="modulepreload" href="js/ui/words.js">
 <link rel="modulepreload" href="js/audio/engine.js">
 <link rel="modulepreload" href="js/audio/dsp.js">
 <link rel="modulepreload" href="js/audio/jobs.js">
 <link rel="modulepreload" href="js/audio/song.js">
+<link rel="modulepreload" href="js/audio/rate.js">
+<link rel="modulepreload" href="js/audio/hidden.js">
 <link rel="modulepreload" href="js/audio/analysis.js">
 <link rel="modulepreload" href="js/view/picture.js">
 <link rel="modulepreload" href="js/view/landscape.js">
@@ -58,17 +78,17 @@
 
     <div class="player" id="player" hidden>
       <div class="traces">
-        <figure><canvas id="trace-left"></canvas><figcaption>Loudness, left</figcaption></figure>
+        <figure><canvas id="trace-left"></canvas><figcaption id="name-left">Loudness, left</figcaption></figure>
         <figure><canvas id="trace-match"></canvas><figcaption>Match of the two</figcaption></figure>
-        <figure><canvas id="trace-right"></canvas><figcaption>Loudness, right</figcaption></figure>
+        <figure><canvas id="trace-right"></canvas><figcaption id="name-right">Loudness, right</figcaption></figure>
       </div>
 
       <div class="song">
         <button id="play" class="primary" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="when-paused" d="M8 5v14l11-7z"/><path class="when-playing" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
-        <div class="title"><h2 id="title"></h2><p id="time"></p></div>
+        <div class="title"><h1 id="title"></h1><p id="time"></p></div>
         <div class="wave"><canvas id="wave"></canvas><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the song" autocomplete="off"></div>
         <div class="saving">
-          <button id="save"><span id="save-label">Save as WAV</span></button>
+          <button id="save"><span id="save-label">Save with 4 Hz beat</span></button>
           <button id="cancel" class="quiet" hidden>Cancel</button>
         </div>
       </div>
@@ -84,14 +104,24 @@
         </div>
         <fieldset>
           <legend>Listen</legend>
-          <label><input type="radio" name="mode" value="beat" checked autocomplete="off"><span>With beat</span></label>
-          <label><input type="radio" name="mode" value="original" autocomplete="off"><span>Original</span></label>
-          <label><input type="radio" name="mode" value="speakers" autocomplete="off"><span>On speakers</span></label>
+          <label><input type="radio" name="mode" id="mode-beat" value="beat" checked autocomplete="off"><span>With beat</span></label>
+          <label><input type="radio" name="mode" id="mode-original" value="original" autocomplete="off"><span>Original</span></label>
+          <label><input type="radio" name="mode" id="mode-speakers" value="speakers" autocomplete="off"><span>On speakers</span></label>
         </fieldset>
-        <label class="switch"><input type="checkbox" role="switch" id="shared" autocomplete="off"><span>Stronger beat<small>less stereo in the middle notes</small></span></label>
         <label class="volume"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.01" autocomplete="off"></label>
+        <div class="method">
+          <fieldset>
+            <legend>Where the beat comes from</legend>
+            <label><input type="radio" name="method" id="method-shift" value="shift" checked autocomplete="off"><span>Beat in the music</span></label>
+            <label><input type="radio" name="method" id="method-tone" value="tone" autocomplete="off"><span>In a quiet tone</span></label>
+          </fieldset>
+          <label class="switch" id="for-shift"><input type="checkbox" role="switch" id="shared" autocomplete="off"><span>Stronger beat<small>less stereo in the middle notes</small></span></label>
+          <label class="loudness" id="for-tone" hidden><span>Loudness of the tone</span><input id="tone-level" type="range" min="-50" max="-15" step="1" autocomplete="off"></label>
+          <button id="check-open" class="quiet">Check the headphones</button>
+        </div>
       </div>
-      <p id="caption" aria-live="polite"></p>
+      <p id="caption"></p>
+      <p id="announcer" class="unseen" role="status"></p>
       <button id="advice" class="quiet" hidden>The two ears of this song differ a lot, which hides the beat. <b>Make it stronger</b></button>
     </div>
     <p id="message" role="status"></p>
@@ -103,7 +133,7 @@
     <h2>How to read the picture</h2>
     <div class="columns">
       <p>Every line is one pitch: low notes in front, high notes at the back. The position on a line is the time difference between the ears, two thousandths of a second at most. The height shows how well the two ears match at that difference.</p>
-      <p>A sound that reaches both ears at once stands in the middle. If one ear is slightly higher in pitch, the match moves steadily to one side, starts again, and repeats. That repetition is the binaural beat.</p>
+      <p>A sound that reaches both ears at once stands in the middle. If one ear is slightly higher in pitch, the match moves steadily to one side, starts again, and repeats. That repetition is the binaural beat. With a quiet tone, the song stays in the middle, and only the lines around 250 Hz move.</p>
       <p>The picture is calculated from the sound that is playing. It is a simplified version of a model proposed by <a href="https://doi.org/10.1037/h0061495">Jeffress in 1948</a>. Fast beats are shown in slow motion, because fast flicker can be harmful to people with photosensitive epilepsy.</p>
     </div>
   </section>
@@ -113,10 +143,29 @@
     <div class="columns">
       <p>The beat is a well-documented effect of hearing. It relies on fine timing that the ears lose just above <a href="https://doi.org/10.1121/1.4795778">1400 Hz</a>, so only sounds between 150 and 1500 Hz are shifted here.</p>
       <p>Whether it changes brain activity is not settled. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
-      <p>This is a tool for listening and learning, not a medical device. Songs opened here stay on this device.</p>
+      <p>Studies of what listeners feel or achieve disagree. In <a href="https://doi.org/10.1371/journal.pone.0335580">two experiments from 2026</a>, people rated themselves calmer and more focused with a 6 Hz beat, but the author could not rule out expectation. In a <a href="https://doi.org/10.1038/s41598-023-38313-4">study of 1000 people at home</a> from 2023, binaural beats lowered the score in a reasoning test, whatever the listeners had been told.</p>
+      <p>Studies usually play separate tones, not music that has been shifted, so their results may not apply to a song changed here. The quiet tone under the song is closer to what they tested.</p>
+      <p>This is a tool for listening and learning, not a medical device. Start at a low volume, and do not listen while driving.</p>
     </div>
   </section>
 </main>
+<footer>
+  <p>Songs opened here stay on this device. Nothing is uploaded, and there are no cookies and no tracking.</p>
+  <p><a href="https://github.com/JacobChojnacki/binaural_bits">Source code on GitHub</a></p>
+</footer>
+<dialog id="check" aria-labelledby="check-title">
+  <button id="check-close" class="quiet" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <h2 id="check-title">Headphone check</h2>
+  <p>The beat forms only when each ear hears its own side.</p>
+  <h3>Left and right</h3>
+  <div class="sides"><button data-side="left">Play on the left</button><button data-side="right">Play on the right</button></div>
+  <p class="hint">If a sound comes from the wrong side, turn the headphones around.</p>
+  <h3>The hidden tone <span id="check-round"></span></h3>
+  <p id="check-words" role="status"></p>
+  <div class="answers"><button data-answer aria-label="First noise">1</button><button data-answer aria-label="Second noise">2</button><button data-answer aria-label="Third noise">3</button></div>
+  <button id="check-play" class="primary"></button>
+  <p class="hint">The tone is in neither ear alone. It appears when the brain compares the two, as the beat does. The method comes from <a href="https://doi.org/10.3758/s13428-020-01514-0">Milne and colleagues, 2020</a>. It gives a good hint, not a proof: one in five people passed a longer version of it on loudspeakers.</p>
+</dialog>
 <div class="drop" aria-hidden="true"><p>Drop the song to open it</p></div>
 <script type="module" src="js/main.js"></script>
 </body>

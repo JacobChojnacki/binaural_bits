@@ -14,6 +14,15 @@ Play a steady 398 Hz tone to the left ear and a steady 402 Hz tone to the right 
 
 The same can be done with music. This project moves part of a recording down by half of the beat in the left ear and up by the other half in the right ear. The rest of the recording stays as it was.
 
+There is also a second way, closer to what most studies use: the music is not touched at all, and a quiet tone lies under it, slightly different in each ear.
+
+| | Beat in the music | Beat in a quiet tone |
+|---|---|---|
+| What changes | the notes between 150 and 1500 Hz | nothing; a tone of 250 Hz is added |
+| What carries the beat | the music itself | the tone |
+| Works best with | slow beats | any beat, as long as the music does not cover the tone |
+| Drawback | fast beats sound out of tune: at 30 Hz, a low note of 165 Hz is three semitones apart between the ears | the tone can be heard in silent passages |
+
 ## Try it
 
 The project needs [uv](https://docs.astral.sh/uv/) and headphones.
@@ -27,10 +36,10 @@ uv run binaural studio
 The studio opens in the browser.
 
 1. Click **Choose a song**, or drop a file anywhere on the page. The file stays on the computer.
-2. Move the **Beat** slider while the song is playing. **Original** switches the effect off for comparison.
-3. Click **Save as WAV** to keep the result.
+2. Move the **Beat** slider while the song is playing. **Original** switches the effect off for comparison, and **In a quiet tone** changes to the second method.
+3. Click **Save** to keep the result as a WAV file, at the sample rate of the song.
 
-Three built-in sounds are there for a first try without a file. The landscape can be turned with the mouse, and the space bar and the arrow keys control the player.
+Three built-in sounds are there for a first try without a file. **Check the headphones** finds out in a minute whether both sides are connected and on the right ears. The landscape can be turned with the mouse, and the space bar and the arrow keys control the player.
 
 ![The player: the landscape on top, then the outline of the song, the beat slider and a button for saving.](docs/player.jpg)
 
@@ -39,11 +48,12 @@ Songs can also be processed from the command line:
 ```bash
 uv run binaural render song.flac -o song-10hz.flac --beat 10     # any song, with a steady beat of 10 Hz
 uv run binaural render song.flac -o glide.mp3 --beat 14:6        # from 14 Hz down to 6 Hz
+uv run binaural render song.flac -o tone.flac --method tone      # unchanged music with a quiet tone under it
 uv run binaural render pad -o pad.wav --beat 4                   # a built-in sound, no file needed
 uv run binaural measure pad.wav                                  # what is in the result
 ```
 
-WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`, called **Stronger beat** in the studio. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
+WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`, called **Stronger beat** in the studio. The quiet tone can be set with `--tone-hz` and `--tone-level`. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
 
 <details>
 <summary><b>Use from Python</b></summary>
@@ -72,11 +82,17 @@ print(reading.beat_hz, reading.strength)
 
 **The shift.** The band is extracted as an analytic signal `b` with a pair of linear-phase FIR filters (Kaiser window, 60 dB, 60 Hz transitions). Each ear receives `x − Re(b) + Re(b·e^{jφ})`, where `φ` is the integral of its share of the beat frequency. With `φ = 0` the output equals the input, and everything outside the band passes through unchanged. This is single-sideband modulation: every partial moves by the same number of hertz. A pitch shift would multiply the frequencies instead, and each partial would then beat at a different rate.
 
+**The quiet tone.** `ToneAdder` adds one sine to each ear, at the tone frequency minus and plus half of the beat, with a peak of −30 dB relative to full scale. A tone at about this level under music was used in a 2025 study of ordinary beats, played to both ears alike ([Venkatesan et al.](https://doi.org/10.3389/fpsyg.2025.1539823), funded by a music company).
+
 **Changing beats.** `BeatPath` describes the beat as straight lines between points in time and integrates it exactly, so the phase does not depend on block size and does not drift.
 
 **Long files.** The filters run as overlap-save convolution and carry their state from block to block. A test checks that the result is the same for any block size.
 
-**In the browser.** The studio builds the same shifter from standard Web Audio nodes: convolvers, two oscillators a quarter cycle apart, and gains. They run on the audio thread of the browser. A song is streamed while it plays, so it starts without being read as a whole. Saving happens in a background worker with its own overlap-save renderer, and the landscape is drawn on the graphics card with WebGL 2; without one, a simpler drawing takes its place. The page has no dependencies and no build step. Tests in Chromium compare the live sound, the saved file and the Python version sample by sample.
+**In the browser.** The studio builds the same shifter from standard Web Audio nodes: convolvers, two oscillators a quarter cycle apart, and gains. They run on the audio thread of the browser. A song is streamed while it plays, so it starts without being read as a whole. Saving happens in a background worker with its own overlap-save renderer, and the landscape is drawn on the graphics card with WebGL 2; without one, a simpler drawing takes its place. The page has no dependencies and no build step. The browser converts every song to one sample rate while decoding, so the studio first reads the rate from the header of the file. Tests in Chromium, Firefox and WebKit compare the live sound, the saved file and the Python version sample by sample.
+
+**The picture with a quiet tone.** The studio knows which part of the sound is the tone, so it compares the ears twice, once for the tone and once for the rest. Only the part of the tone is slowed down.
+
+**The headphone check.** Both ears get the same noise, except that a band of ±6% around 600 Hz is turned upside down in the right ear. This hides a faint tone that most people hear only when the ears are kept apart ([Milne et al., 2020](https://doi.org/10.3758/s13428-020-01514-0)). In the study, 81% of listeners with headphones and 20% with loudspeakers found it six times out of six. The studio asks three times, so its answer is a hint and not a proof.
 
 **Known limits.** Sounds in the 60 Hz wide edges of the band are only partly shifted, so they pulse slightly in each ear. Sounds panned to one side have no partner in the other ear and do not beat; `--carrier shared` gives both ears the same signal inside the band, at the cost of a narrower stereo image.
 </details>
@@ -94,6 +110,8 @@ Left ear minus right ear        0.0 dB
 ```
 
 Two numbers matter most. *Strength* says how steadily the two ears drift apart and meet again. *Pulse in one ear alone* should stay near zero: if it is high, the beat is an ordinary change of loudness, which also works on loudspeakers.
+
+The measurement judges the recording as a whole. It does not find a quiet tone under loud music, because the music, which is the same in both ears, outweighs it.
 
 ![Requested beat as a line, held at 14 hertz and then falling to 5 hertz, with measured points lying on it.](docs/glide.png)
 
@@ -120,6 +138,11 @@ Binaural beats are often sold as a way to sleep, focus or relax. The evidence is
 - In a controlled experiment, ordinary beats drove the brain's response more strongly than binaural ones, and neither changed mood ([Orozco Perez et al., 2020](https://doi.org/10.1523/ENEURO.0232-19.2020)).
 - A meta-analysis of 22 studies reported a medium effect on memory, attention, anxiety and pain ([Garcia-Argibay et al., 2019](https://doi.org/10.1007/s00426-018-1066-8)).
 
+- In two experiments from 2026 with 101 and 118 people, a 6 Hz beat raised the listeners' own ratings of calm and focus. The author notes that expectation was not ruled out ([Amd, 2026](https://doi.org/10.1371/journal.pone.0335580)).
+- In a study of 1000 people at home, binaural beats lowered the score in a reasoning test, whatever the listeners had been told about them ([Klichowski et al., 2023](https://doi.org/10.1038/s41598-023-38313-4)).
+
+Studies like these usually play separate tones, not music that has been shifted the way it is done here, so their results may not apply to it.
+
 This project is for listening and learning. It is not a medical device.
 
 **Listening safely.** Start at a low volume. Do not listen while driving. The studio shows fast beats in slow motion, because fast flicker can be harmful to people with photosensitive epilepsy.
@@ -136,17 +159,18 @@ src/binaural_bits/
   synth.py       built-in sounds, generated from scratch
   studio/        the browser studio and its local server
   figures/       the still pictures on this page
-scripts/film.py  makes the animation and the picture of the player
+scripts/film.py  makes the animation and the pictures of the studio
 tests/           Python and JavaScript tests
 ```
 
 ```bash
-uv run pytest                      # Python tests
+uv run pytest                      # Python tests, and the studio in a browser
 node --test tests/studio.test.mjs  # JavaScript tests
+npm ci && npm run check            # style and types of the JavaScript code
 uv run binaural figures            # redraw the pictures
 ```
 
-The tests that compare the browser with Python need Chromium: `uv sync --group film`, then `uv run playwright install chromium`. Without it they are skipped.
+The tests that compare the browser with Python need Chromium: `uv sync --group film`, then `uv run playwright install chromium`. Without it they are skipped. `BROWSER=firefox` or `BROWSER=webkit` in front of the command chooses another browser.
 
 ## Sources
 

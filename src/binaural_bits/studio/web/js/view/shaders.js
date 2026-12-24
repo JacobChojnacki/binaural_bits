@@ -21,7 +21,6 @@ export const SURFACE_VERTEX = `${HEAD}
 in vec2 place;           // across: -1 left to 1 right, row: 0 back to 1 front
 uniform sampler2D rows;  // per pitch: strength, match (real, imaginary), pitch in hertz
 uniform mat4 camera;
-uniform vec2 turn;       // cosine and sine of the shown rotation
 uniform vec3 size;       // half width, height, depth
 out float across;
 out float row;
@@ -40,9 +39,8 @@ vec4 pitchRow(float v) {
 }
 
 float matchAt(vec4 data, float u) {
-  vec2 seen = vec2(data.y * turn.x - data.z * turn.y, data.y * turn.y + data.z * turn.x);
   float angle = WIDEST * data.w * u;
-  return clamp(0.5 + 0.5 * (seen.x * cos(angle) + seen.y * sin(angle)), 0.0, 1.0);
+  return clamp(0.5 + 0.5 * (data.y * cos(angle) + data.z * sin(angle)), 0.0, 1.0);
 }
 
 float heightAt(vec4 data, float u) {

@@ -13,17 +13,25 @@ export const PITCHES = Float32Array.from(
 );
 
 /**
+ * What both ears hear, left first. `added` is the part that a quiet tone adds to it.
+ * @typedef {[left: Float32Array, right: Float32Array]} Ears
+ * @typedef {{heard: Ears, added?: Ears}} Heard
+ */
+
+/**
  * Compares the two ears row by row.
  *
- * `level` is how strong a row is and `turn` is how far the right ear is ahead of the
- * left, in radians. The common rotation is reported apart from the rows, so that the
- * picture can show it at a comfortable speed.
+ * `level` is how strong a row is. How far the right ear is ahead of the left is kept in two
+ * parts: `turning` belongs to the sound that carries the beat, and `steady` to the rest. The
+ * common rotation of the turning part is taken out, so that the picture can show it at a
+ * comfortable speed.
  */
 export class Comparison {
   constructor() {
     this.level = new Float32Array(ROWS);
-    this.turnRe = new Float32Array(ROWS).fill(1);
-    this.turnIm = new Float32Array(ROWS);
+    this.turning = { re: new Float32Array(ROWS).fill(1), im: new Float32Array(ROWS) };
+    this.steady = { re: new Float32Array(ROWS), im: new Float32Array(ROWS) };
+    this.seen = { re: new Float32Array(ROWS), im: new Float32Array(ROWS) };
     this.rotation = 0;
     this.loudest = 1e-6;
     /** From 0, two unrelated ears, to 1, the same sound in both apart from the shift. */
@@ -33,9 +41,68 @@ export class Comparison {
     this.crossIm = new Float64Array(SIZE / 2);
     this.window = Float64Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / SIZE));
     this.buffers = Array.from({ length: 2 }, () => new Float64Array(SIZE));
+    /** @type {Ears} */
+    this.rest = [new Float32Array(SIZE), new Float32Array(SIZE)];
+    this.sums = Array.from({ length: 2 }, () => new Float32Array(3 * ROWS)); // energy, re, im
   }
 
-  update([left, right], sampleRate, blend) {
+  /**
+   * @param {Heard} sound
+   * @param {number} sampleRate
+   * @param {number} blend How much of the new moment replaces the old one, from 0 to 1.
+   */
+  update({ heard, added }, sampleRate, blend) {
+    const bin = sampleRate / SIZE;
+    const [turning, steady] = this.sums;
+    const { likeness, rotation } = this.compare(added ?? heard, bin);
+    if (Number.isFinite(likeness)) this.likeness += 0.1 * blend * (likeness - this.likeness);
+    this.rotation = rotation;
+    this.gather(turning, bin, rotation);
+    if (added) {
+      this.rest.forEach((rest, ear) => {
+        const start = heard[ear].length - SIZE;
+        for (let i = 0; i < SIZE; i++) rest[i] = heard[ear][start + i] - added[ear][start + i];
+      });
+      this.compare(this.rest, bin);
+      this.gather(steady, bin, 0);
+    } else {
+      steady.fill(0);
+    }
+
+    const parts = [
+      { ...this.turning, sums: turning },
+      { ...this.steady, sums: steady },
+    ];
+    let peak = 0;
+    for (let row = 0; row < ROWS; row++) {
+      const energy = Math.max(turning[row] + steady[row], 1e-12);
+      this.level[row] += blend * (Math.sqrt(energy) - this.level[row]);
+      for (const { re, im, sums } of parts) {
+        re[row] += blend * (sums[ROWS + row] / energy - re[row]);
+        im[row] += blend * (sums[2 * ROWS + row] / energy - im[row]);
+      }
+      peak = Math.max(peak, this.level[row]);
+    }
+    this.loudest = Math.max(peak, this.loudest * 0.995, 1e-6);
+  }
+
+  /** How far each row is turned when the carrier of the beat is shown at `phase`, in radians. */
+  pose(phase) {
+    const { turning, steady, seen } = this;
+    const [c, s] = [Math.cos(phase), Math.sin(phase)];
+    for (let row = 0; row < ROWS; row++) {
+      seen.re[row] = steady.re[row] + turning.re[row] * c - turning.im[row] * s;
+      seen.im[row] = steady.im[row] + turning.re[row] * s + turning.im[row] * c;
+    }
+    return seen;
+  }
+
+  /**
+   * Fill the cross spectrum of the last moment, and sum it up over the band.
+   * @param {Ears} ears
+   * @param {number} bin Width of one step of the spectrum, in hertz.
+   */
+  compare([left, right], bin) {
     const [re, im] = this.buffers;
     const start = left.length - SIZE;
     for (let i = 0; i < SIZE; i++) {
@@ -44,10 +111,9 @@ export class Comparison {
     }
     // One transform serves both ears: left went in as the real part, right as the imaginary.
     this.transform.forward(re, im);
-    const bin = sampleRate / SIZE;
     const first = Math.ceil((BAND.low * 0.9) / bin);
     const last = Math.ceil((BAND.high * 1.1) / bin);
-    const [crossRe, crossIm] = [this.crossRe, this.crossIm];
+    const { crossRe, crossIm } = this;
     let [sumRe, sumIm, sumLeft, sumRight] = [0, 0, 0, 0];
     for (let k = first; k <= last; k++) {
       const m = SIZE - k;
@@ -64,30 +130,30 @@ export class Comparison {
       sumRight += (rr * rr + ri * ri) / 4;
     }
     const power = Math.sqrt(sumLeft * sumRight);
-    if (power > 1e-6) this.likeness += 0.1 * blend * (Math.hypot(sumRe, sumIm) / power - this.likeness);
-    this.rotation = Math.atan2(sumIm, sumRe);
-    const [c, s] = [Math.cos(this.rotation), -Math.sin(this.rotation)];
+    return {
+      likeness: power > 1e-6 ? Math.hypot(sumRe, sumIm) / power : Number.NaN,
+      rotation: Math.atan2(sumIm, sumRe),
+    };
+  }
 
-    let peak = 0;
+  /** Sum the cross spectrum up into rows, turned back by `rotation`. */
+  gather(sums, bin, rotation) {
+    const [c, s] = [Math.cos(rotation), -Math.sin(rotation)];
     for (let row = 0; row < ROWS; row++) {
       const pitch = PITCHES[row];
       const reach = Math.max(bin, 0.055 * pitch);
       let [energy, x, y] = [0, 0, 0];
       for (let k = Math.ceil((pitch - reach) / bin); k * bin <= pitch + reach; k++) {
         const weight = 1 - Math.abs(k * bin - pitch) / (reach + bin);
-        const [a, b] = [crossRe[k], crossIm[k]];
+        const [a, b] = [this.crossRe[k], this.crossIm[k]];
         energy += weight * Math.hypot(a, b);
         x += weight * a;
         y += weight * b;
       }
-      [x, y] = [x * c - y * s, x * s + y * c];
-      const size = Math.max(energy, 1e-12);
-      this.level[row] += blend * (Math.sqrt(energy) - this.level[row]);
-      this.turnRe[row] += blend * (x / size - this.turnRe[row]);
-      this.turnIm[row] += blend * (y / size - this.turnIm[row]);
-      peak = Math.max(peak, this.level[row]);
+      sums[row] = energy;
+      sums[ROWS + row] = x * c - y * s;
+      sums[2 * ROWS + row] = x * s + y * c;
     }
-    this.loudest = Math.max(peak, this.loudest * 0.995, 1e-6);
   }
 }
 

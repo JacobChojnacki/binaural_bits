@@ -30,7 +30,7 @@ SCENES = (("beat", 5.0), ("speakers", 2.8))
 
 HIDE = """
   .stage { height: 100vh; min-height: 0; } .view { flex: 1 1 0; height: auto; min-height: 0; }
-  header, .text, .song, .controls, #message, .keys { display: none !important; }
+  header, footer, .text, .song, .controls, #message, .keys { display: none !important; }
   .player { padding-bottom: 14px; } .traces { gap: 24px; }
   #caption { text-align: center; text-wrap: balance; }
 """
@@ -53,9 +53,16 @@ DRAW = """([mode, now, elapsed]) => {
   const end = Math.round(now * 44100);
   const heard = takes[mode].map((channel) => channel.subarray(end - 16384, end));
   studio.describe();
-  studio.picture.film(heard, 44100, now, elapsed);
+  studio.picture.film({ heard }, 44100, now, elapsed);
 }"""
 
+
+CARD_SIZE = {"width": 1200, "height": 630}
+CARD = """
+  .stage { height: 100vh; min-height: 0; }
+  header, .text, footer, .aside, .tryout, .primary, .keys { display: none !important; }
+  .welcome { max-width: 640px; } .welcome h1 { font-size: 84px; } .lead { font-size: 26px; margin-bottom: 0; }
+"""
 
 SHARPEN = """() => {
   studio.picture.landscape.quality = 1;
@@ -75,7 +82,7 @@ def film(target: Path, photo: Path) -> None:
         browser = p.chromium.launch(
             executable_path=os.environ.get("CHROMIUM"), args=["--autoplay-policy=no-user-gesture-required"]
         )
-        page = browser.new_page(viewport=SIZE)
+        page = browser.new_page(viewport=SIZE, bypass_csp=True)
         address = f"http://127.0.0.1:{server.server_address[1]}"
         page.goto(f"{address}/?picture=3d")
         page.wait_for_function("globalThis.studio")
@@ -92,7 +99,7 @@ def film(target: Path, photo: Path) -> None:
                 page.evaluate(DRAW, [mode, now, 1 / FPS])
                 page.screenshot(path=f"{folder}/{count:04}.png")
                 count += 1
-        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, bypass_csp=True)
         page.goto(f"{address}/?picture=3d")
         page.locator("#welcome").get_by_role("button", name="Chords").click()
         page.wait_for_timeout(7000)
@@ -100,6 +107,13 @@ def film(target: Path, photo: Path) -> None:
         page.wait_for_function("!studio.picture.running")
         page.evaluate(SHARPEN)
         page.screenshot(path=photo, type="jpeg", quality=88)
+        page = browser.new_page(viewport=CARD_SIZE, bypass_csp=True)
+        page.goto(f"{address}/?picture=3d")
+        page.wait_for_function("globalThis.studio")
+        page.add_style_tag(content=CARD)
+        page.wait_for_timeout(1500)
+        page.evaluate(SHARPEN)
+        page.screenshot(path=WEB / "card.jpg", type="jpeg", quality=86)
         browser.close()
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", f"{folder}/%04d.png", "-vf",

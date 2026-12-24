@@ -1,17 +1,23 @@
-// Reads whole files: at a low rate for the waveform, at the full rate for saving.
+// Reads whole files: at a low rate for the outline, at their own rate for saving.
+
+import { sampleRateOf } from "./rate.js";
 
 const PREVIEW_RATE = 8000;
 
 /** @returns {Promise<AudioBuffer>} */
-async function decode(file, sampleRate) {
-  return new OfflineAudioContext(2, 1, sampleRate).decodeAudioData(await file.arrayBuffer());
-}
+const decode = (bytes, sampleRate) => new OfflineAudioContext(2, 1, sampleRate).decodeAudioData(bytes);
 
-/** The two channels as buffers that can be handed to a worker. */
-export async function readChannels(file, sampleRate) {
-  const buffer = await decode(file, sampleRate);
+/**
+ * The two channels at the file's own sample rate, as buffers that can be handed to a worker.
+ * @param {Blob} file
+ * @param {number} usualRate For files that do not say their rate.
+ */
+export async function readChannels(file, usualRate) {
+  const bytes = await file.arrayBuffer();
+  const buffer = await decode(bytes, sampleRateOf(bytes) ?? usualRate);
   const right = Math.min(1, buffer.numberOfChannels - 1);
-  return [0, right].map((channel) => buffer.getChannelData(channel).slice().buffer);
+  const ears = [0, right].map((channel) => buffer.getChannelData(channel).slice().buffer);
+  return { ears, sampleRate: buffer.sampleRate };
 }
 
 /** Loudest sample in each of `count` equal parts, scaled so that the loudest part is 1. */
@@ -31,7 +37,7 @@ export function peaks(channels, count) {
 }
 
 export async function readPeaks(file, count) {
-  const buffer = await decode(file, PREVIEW_RATE);
+  const buffer = await decode(await file.arrayBuffer(), PREVIEW_RATE);
   return peaks(
     Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i)),
     count,
@@ -40,5 +46,10 @@ export async function readPeaks(file, count) {
 
 /** "03 my_song.mp3" reads better as "03 my song". */
 export function titleOf(name) {
-  return name.replace(/\.[a-z0-9]{2,4}$/i, "").replaceAll("_", " ").trim() || name;
+  return (
+    name
+      .replace(/\.[a-z0-9]{2,4}$/i, "")
+      .replaceAll("_", " ")
+      .trim() || name
+  );
 }

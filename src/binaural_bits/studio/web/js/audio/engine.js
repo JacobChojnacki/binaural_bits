@@ -5,14 +5,23 @@
 // the band turned by a quarter cycle (`imag`) and everything else (`rest`). A cosine and a sine
 // that turn at half the beat frequency then move the band down in the left ear and up in the
 // right ear.
+//
+// The other method leaves the song alone and adds two quiet tones, one for each ear.
 
-import { designBand } from "./dsp.js";
+import { amplitude, designBand, TONE_HZ } from "./dsp.js";
 
-const FADE = 0.03;
+const FADE = 0.03; // seconds
+const BEND = 0.05;
 const MEMORY = 16384; // samples kept for the picture, enough to bridge a slow frame
 
-/** Connect a shifter to any audio context, live or offline. */
-export function buildShifter(context, beat, shared = false) {
+/** Move a value to a new one without a click. */
+function glide(context, parameter, value, time = FADE) {
+  parameter.cancelScheduledValues(context.currentTime);
+  parameter.setTargetAtTime(value, context.currentTime, time);
+}
+
+/** Moves the band by half a beat in each ear. */
+function buildShifter(context, beat, shared) {
   const kernel = designBand(context.sampleRate);
   const input = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
 
@@ -74,21 +83,75 @@ export function buildShifter(context, beat, shared = false) {
 
   // The filters delay the sound, so the beat starts together with its first sample.
   oscillators.forEach((node) => node.start(kernel.delay / context.sampleRate));
-  const glide = (parameter, value, time) => {
-    parameter.cancelScheduledValues(context.currentTime);
-    parameter.setTargetAtTime(value, context.currentTime, time);
-  };
   return {
     input,
     shifted,
     original,
     delay: kernel.delay,
     /** Both oscillators get the same ramp, so they stay a quarter cycle apart. */
-    setBeat: (value) => oscillators.forEach((node) => glide(node.frequency, value / 2, 0.05)),
+    setBeat: (value) => oscillators.forEach((node) => glide(context, node.frequency, value / 2, BEND)),
     setShared(value) {
-      glide(separate.gain, value ? 0 : 1, FADE);
-      glide(average.gain, value ? 1 : 0, FADE);
+      glide(context, separate.gain, value ? 0 : 1);
+      glide(context, average.gain, value ? 1 : 0);
     },
+  };
+}
+
+/** One steady tone for each ear, a beat apart. */
+function buildTones(context, beat, level, start) {
+  const joined = new ChannelMergerNode(context, { numberOfInputs: 2 });
+  const output = new GainNode(context, { gain: amplitude(level) });
+  joined.connect(output);
+  const oscillators = [-1, 1].map((side, ear) => {
+    const node = new OscillatorNode(context, { frequency: TONE_HZ + (side * beat) / 2 });
+    node.connect(joined, 0, ear);
+    node.start(start);
+    return node;
+  });
+  return {
+    output,
+    setBeat: (value) =>
+      oscillators.forEach((node, ear) => glide(context, node.frequency, TONE_HZ + ((ear ? 1 : -1) * value) / 2, BEND)),
+    setLevel: (value) => glide(context, output.gain, amplitude(value)),
+  };
+}
+
+/**
+ * Both methods next to each other, with a switch between them. Works in any audio context,
+ * live or offline.
+ * @param {BaseAudioContext} context
+ * @param {import("./render.js").Treatment} settings
+ */
+export function buildTreatment(context, { beat, method = "shift", shared = false, toneLevel = -30 }) {
+  const shifter = buildShifter(context, beat, shared);
+  const tones = buildTones(context, beat, toneLevel, shifter.delay / context.sampleRate);
+  const treated = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
+  const added = new GainNode(context, { gain: 0 }); // silent while nothing plays
+  const path = (name, from, to) => {
+    const node = new GainNode(context, { gain: name === method ? 1 : 0 });
+    from.connect(node).connect(to);
+    return { name, node };
+  };
+  const paths = [
+    path("shift", shifter.shifted, treated),
+    path("tone", shifter.original, treated),
+    path("tone", tones.output, added),
+  ];
+  added.connect(treated);
+  return {
+    input: shifter.input,
+    original: shifter.original,
+    treated,
+    added,
+    delay: shifter.delay,
+    setBeat(value) {
+      shifter.setBeat(value);
+      tones.setBeat(value);
+    },
+    setShared: shifter.setShared,
+    setToneLevel: tones.setLevel,
+    setMethod: (value) => paths.forEach(({ name, node }) => glide(context, node.gain, name === value ? 1 : 0)),
+    setSounding: (value) => glide(context, added.gain, value ? 1 : 0),
   };
 }
 
@@ -105,11 +168,13 @@ class Song {
 
   /** Settles when the song can be played, or fails when the browser cannot read it. */
   ready() {
-    return new Promise((resolve, reject) => {
-      if (this.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
-      this.element.addEventListener("canplay", resolve, { once: true });
-      this.element.addEventListener("error", () => reject(this.element.error), { once: true });
-    });
+    return /** @type {Promise<void>} */ (
+      new Promise((resolve, reject) => {
+        if (this.element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) resolve();
+        this.element.addEventListener("canplay", () => resolve(), { once: true });
+        this.element.addEventListener("error", () => reject(this.element.error), { once: true });
+      })
+    );
   }
 
   get playing() {
@@ -148,7 +213,12 @@ class Song {
 /** A built-in sound, repeated without a seam. */
 class Loop {
   constructor(context, buffer, onChange) {
-    Object.assign(this, { context, buffer, onChange, playing: false, offset: 0, started: 0 });
+    this.context = context;
+    this.buffer = buffer;
+    this.onChange = onChange;
+    this.playing = false;
+    this.offset = 0; // where the loop started, in seconds
+    this.started = 0; // when it started, on the clock of the context
     this.node = new GainNode(context);
   }
 
@@ -197,15 +267,39 @@ class Loop {
   }
 }
 
+/** Remembers the last moments of a stereo signal. */
+class Listener {
+  constructor(context, source) {
+    const splitter = new ChannelSplitterNode(context, { numberOfOutputs: 2 });
+    source.connect(splitter);
+    this.analysers = [0, 1].map((ear) => {
+      const node = new AnalyserNode(context, { fftSize: MEMORY });
+      splitter.connect(node, ear);
+      return node;
+    });
+    /** @type {[Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>]} */
+    this.samples = [new Float32Array(MEMORY), new Float32Array(MEMORY)];
+  }
+
+  read() {
+    this.analysers.forEach((node, ear) => node.getFloatTimeDomainData(this.samples[ear]));
+    return this.samples;
+  }
+}
+
 /** The whole path from a song to the headphones. */
 export class Engine {
   /** @param {() => void} onChange Called when playback starts, stops or changes its length. */
-  constructor({ beat, mode, volume, shared }, onChange) {
+  constructor(settings, onChange) {
     const context = new AudioContext({ latencyHint: "playback" });
     this.context = context;
-    this.onChange = onChange;
+    this.settings = settings;
     this.loads = 0;
-    this.shifter = buildShifter(context, beat, shared);
+    this.treatment = buildTreatment(context, settings);
+    this.onChange = () => {
+      this.treatment.setSounding(this.playing);
+      onChange();
+    };
 
     this.outputs = {
       beat: new GainNode(context, { gain: 0 }),
@@ -217,24 +311,18 @@ export class Engine {
       }),
       original: new GainNode(context, { gain: 0 }),
     };
-    this.shifter.shifted.connect(this.outputs.beat);
-    this.shifter.shifted.connect(this.outputs.speakers);
-    this.shifter.original.connect(this.outputs.original);
+    this.treatment.treated.connect(this.outputs.beat);
+    this.treatment.treated.connect(this.outputs.speakers);
+    this.treatment.original.connect(this.outputs.original);
 
     const sum = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
     Object.values(this.outputs).forEach((node) => node.connect(sum));
-    this.volume = new GainNode(context, { gain: volume });
+    this.volume = new GainNode(context, { gain: settings.volume });
     sum.connect(this.volume).connect(context.destination);
 
-    const splitter = new ChannelSplitterNode(context, { numberOfOutputs: 2 });
-    sum.connect(splitter);
-    this.analysers = [0, 1].map((ear) => {
-      const node = new AnalyserNode(context, { fftSize: MEMORY });
-      splitter.connect(node, ear);
-      return node;
-    });
-    this.samples = [new Float32Array(MEMORY), new Float32Array(MEMORY)];
-    this.setMode(mode);
+    this.heard = new Listener(context, sum);
+    this.added = new Listener(context, this.treatment.added);
+    this.setMode(settings.mode);
   }
 
   /** Replace the current sound. The old one stays if the new one cannot be read. */
@@ -253,7 +341,7 @@ export class Engine {
     if (turn !== this.loads) return next.close(); // a newer sound was asked for meanwhile
     this.track?.close();
     this.track = next;
-    next.node.connect(this.shifter.input);
+    next.node.connect(this.treatment.input);
   }
 
   get playing() {
@@ -271,26 +359,45 @@ export class Engine {
   }
 
   setBeat(value) {
-    this.shifter.setBeat(value);
+    this.treatment.setBeat(value);
   }
 
   setShared(value) {
-    this.shifter.setShared(value);
+    this.treatment.setShared(value);
+  }
+
+  setMethod(value) {
+    this.treatment.setMethod(value);
+  }
+
+  setToneLevel(value) {
+    this.treatment.setToneLevel(value);
   }
 
   setMode(mode) {
     for (const [name, node] of Object.entries(this.outputs)) {
-      node.gain.setTargetAtTime(name === mode ? 1 : 0, this.context.currentTime, FADE);
+      glide(this.context, node.gain, name === mode ? 1 : 0);
     }
   }
 
   setVolume(value) {
-    this.volume.gain.setTargetAtTime(value, this.context.currentTime, FADE);
+    glide(this.context, this.volume.gain, value);
   }
 
-  /** The most recent samples of both ears, before the volume control. */
+  /**
+   * The most recent samples of both ears, before the volume control. `added` is the part of them
+   * that comes from the quiet tone, if there is one.
+   * @returns {import("./analysis.js").Heard}
+   */
   read() {
-    this.analysers.forEach((node, ear) => node.getFloatTimeDomainData(this.samples[ear]));
-    return this.samples;
+    const { mode, method } = this.settings;
+    const heard = this.heard.read();
+    if (method !== "tone" || mode === "original") return { heard };
+    const added = this.added.read();
+    if (mode === "speakers") {
+      const [left, right] = added;
+      for (let i = 0; i < left.length; i++) left[i] = right[i] = (left[i] + right[i]) / 2;
+    }
+    return { heard, added };
   }
 }

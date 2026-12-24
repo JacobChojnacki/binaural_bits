@@ -44,7 +44,11 @@ class Landscape {
       powerPreference: "high-performance",
     });
     if (!gl) throw new Error("WebGL 2 is not available");
-    Object.assign(this, { canvas, gl, camera: new Camera(), quality: 1, lost: false });
+    this.canvas = canvas;
+    this.gl = gl;
+    this.camera = new Camera();
+    this.quality = 1;
+    this.lost = false;
     this.rows = new Float32Array(4 * ROWS);
     this.prepare();
     canvas.addEventListener("webglcontextlost", (event) => {
@@ -105,11 +109,13 @@ class Landscape {
     this.targets?.release();
     const pictures = [];
     const picture = (scale) => {
+      /** @type {[number, number]} */
       const size = [Math.max(1, Math.ceil(width / scale)), Math.max(1, Math.ceil(height / scale))];
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, ...size);
-      for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
+      for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       const frame = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
@@ -118,6 +124,8 @@ class Landscape {
       pictures.push(made);
       return made;
     };
+    /** @returns {[made: ReturnType<typeof picture>, other: ReturnType<typeof picture>]} */
+    const pair = (scale) => [picture(scale), picture(scale)];
     const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
     const smooth = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, smooth);
@@ -136,8 +144,8 @@ class Landscape {
       height,
       smooth,
       sharp: picture(1),
-      narrow: [picture(NARROW), picture(NARROW)],
-      wide: [picture(WIDE), picture(WIDE)],
+      narrow: pair(NARROW),
+      wide: pair(WIDE),
       release() {
         buffers.forEach((buffer) => gl.deleteRenderbuffer(buffer));
         gl.deleteFramebuffer(smooth);
@@ -156,7 +164,10 @@ class Landscape {
     return true;
   }
 
-  /** @param {{phase: number, drift?: number, shift?: [number, number]}} view */
+  /**
+   * @param {import("../audio/analysis.js").Comparison} comparison
+   * @param {import("./picture.js").View} view
+   */
   draw(comparison, { phase, drift = 0, shift = [0, 0] }) {
     if (this.lost) return;
     const { gl, canvas, camera } = this;
@@ -164,9 +175,10 @@ class Landscape {
     this.resize(width, height);
     const { targets } = this;
 
+    const { re, im } = comparison.pose(phase);
     for (let row = 0; row < ROWS; row++) {
       const strength = (comparison.level[row] / comparison.loudest) ** 0.6;
-      this.rows.set([strength, comparison.turnRe[row], comparison.turnIm[row], PITCHES[row]], 4 * row);
+      this.rows.set([strength, re[row], im[row], PITCHES[row]], 4 * row);
     }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.data);
@@ -181,7 +193,6 @@ class Landscape {
     const { at } = this.surface.use();
     gl.uniform1i(at.rows, 0);
     gl.uniformMatrix4fv(at.camera, false, camera.matrix);
-    gl.uniform2f(at.turn, Math.cos(phase), Math.sin(phase));
     gl.uniform3fv(at.size, SIZE);
     gl.uniform3fv(at.eye, camera.eye);
     gl.uniform1f(at.rowCount, ROWS);
@@ -194,12 +205,12 @@ class Landscape {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targets.sharp.frame);
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
 
-    this.soften(targets.sharp, targets.narrow, 0.34);
-    this.soften(targets.narrow[1], targets.wide, 0);
+    this.soften(targets.sharp, ...targets.narrow, 0.34);
+    this.soften(targets.narrow[1], ...targets.wide, 0);
     this.screen(this.join, null, [width, height], [targets.sharp, targets.narrow[1], targets.wide[1]]);
   }
 
-  soften(from, [across, down], threshold) {
+  soften(from, across, down, threshold) {
     const { gl, blur } = this;
     const [width, height] = across.size;
     this.screen(blur, across.frame, across.size, [from], ({ stride, threshold: least }) => {
@@ -212,7 +223,10 @@ class Landscape {
     });
   }
 
-  /** Fill one picture from others. */
+  /**
+   * Fill one picture from others.
+   * @param {(at: Record<string, WebGLUniformLocation>) => void} [settings]
+   */
   screen(shader, frame, [width, height], pictures, settings = () => {}) {
     const { gl } = this;
     const { at } = shader.use();
@@ -249,6 +263,13 @@ function program(gl, vertex, fragment) {
     const { name } = gl.getActiveUniform(made, i);
     at[name] = gl.getUniformLocation(made, name);
   }
-  const shader = { program: made, at, use: () => (gl.useProgram(made), shader) };
+  const shader = {
+    program: made,
+    at,
+    use() {
+      gl.useProgram(made);
+      return shader;
+    },
+  };
   return shader;
 }

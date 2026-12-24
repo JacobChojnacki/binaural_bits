@@ -1,24 +1,33 @@
 import { Engine } from "./audio/engine.js";
 import { runJob } from "./audio/jobs.js";
 import { peaks, readChannels, readPeaks, titleOf } from "./audio/song.js";
-import { recall, remember } from "./settings.js";
+import { recall, remember, SETTINGS } from "./settings.js";
+import { acceptDrops } from "./ui/drop.js";
+import { HeadphoneCheck } from "./ui/headphones.js";
+import { useShortcuts } from "./ui/keyboard.js";
+import { showOnMediaKeys, showState, useMediaKeys } from "./ui/media.js";
+import { $, announce, listen, report } from "./ui/page.js";
+import { download, Saving } from "./ui/saving.js";
+import { caption, clock, short } from "./ui/words.js";
 import { Picture } from "./view/picture.js";
 import { drawWaveform } from "./view/traces.js";
 
-const $ = (id) => document.getElementById(id);
-
-const LONGEST_SAVE = 20 * 60; // seconds; the whole song has to fit into memory
-const SKIP = 5;
+const SKIP = 5; // seconds
 const PEAKS = 1200;
 const SOUNDS = { chords: "Chords", noise: "Noise", tone: "Tone" };
 
-const settings = { ...recall({ beat: 4, volume: 0.6, shared: false }), mode: "beat" };
-/** The open song: its title, and either a file or the samples of a built-in sound. */
+/** @type {import("./settings.js").Settings & {mode: "beat" | "original" | "speakers"}} */
+const settings = { ...recall(), mode: "beat" };
+/**
+ * The open song: its title, and either a file or the name of a built-in sound.
+ * @type {{title: string, file?: File, sound?: string} | undefined}
+ */
 let song;
 let outline = new Float32Array(PEAKS);
+/** @type {Engine | undefined} */
 let engine;
 let opening = 0;
-let saving;
+const saving = new Saving((blob, name) => studio.deliver(blob, name));
 
 // The words come first: preparing the graphics card can take a moment.
 await new Promise((resolve) => {
@@ -37,39 +46,33 @@ const picture = new Picture(
   settings,
 );
 
-// ---- Words -------------------------------------------------------------------------------
-
-const short = (value) => value.toFixed(1).replace(/\.0$/, "");
-const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-
-const CAPTIONS = {
-  beat: () =>
-    settings.beat === 0
-      ? "The shift is set to zero, so there is no beat."
-      : `The middle notes are ${short(settings.beat / 2)} Hz lower on the left and ${short(settings.beat / 2)} Hz higher on the right. The beat is the difference: ${short(settings.beat)} times a second.`,
-  original: () => "The song as it was, without the shift.",
-  speakers: () => "Both ears get left and right added together, as from loudspeakers. The pulse is now in the sound itself.",
-};
-
-function report(message, isProblem = false) {
-  $("message").textContent = message;
-  $("message").classList.toggle("problem", isProblem);
-}
+// ---- Showing -----------------------------------------------------------------------------
 
 function describe() {
+  const { beat, method, mode, shared, toneLevel, volume } = settings;
   const playing = Boolean(engine?.playing);
+  const addsTone = method === "tone";
+  const traced = addsTone && mode !== "original" ? "Tone" : "Loudness";
   $("play").dataset.playing = playing;
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
-  $("beat").value = settings.beat;
-  $("beat").style.setProperty("--done", settings.beat / 30);
-  $("beat").setAttribute("aria-valuetext", `${short(settings.beat)} hertz`);
-  $("beat-value").textContent = short(settings.beat);
-  $("caption").textContent = CAPTIONS[settings.mode]();
-  const slower = settings.mode === "beat" ? settings.beat / picture.speed : 1;
+  $("beat").value = beat;
+  $("beat").style.setProperty("--done", beat / SETTINGS.beat.to);
+  $("beat").setAttribute("aria-valuetext", `${short(beat)} hertz`);
+  $("beat-value").textContent = short(beat);
+  $("tone-level").value = toneLevel;
+  $("tone-level").setAttribute("aria-valuetext", `${toneLevel} decibels`);
+  $("shared").checked = shared;
+  $("volume").value = Math.sqrt(volume);
+  for (const name of ["mode", "method"]) $(`${name}-${settings[name]}`).checked = true;
+  $("for-shift").hidden = addsTone;
+  $("for-tone").hidden = !addsTone;
+  $("name-left").textContent = `${traced}, left`;
+  $("name-right").textContent = `${traced}, right`;
+  $("caption").textContent = caption(settings);
+  const slower = mode === "beat" ? beat / picture.speed : 1;
   $("speed").textContent = slower > 1.05 ? `Shown ${short(slower)} times slower` : "";
-  $("shared").checked = settings.shared;
-  $("volume").value = Math.sqrt(settings.volume);
-  if ("mediaSession" in navigator && song) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+  saving.describe(settings);
+  showState(playing);
 }
 
 /** Everything that moves with the song. Touches the page only when something visible changes. */
@@ -94,12 +97,30 @@ function redrawOutline(values) {
   showPosition();
 }
 
+function showPlayer() {
+  if (!$("welcome").hidden) {
+    const byKeyboard = $("welcome").querySelector(":focus-visible");
+    $("welcome").hidden = true;
+    $("player").hidden = false;
+    document.body.dataset.view = "player";
+    if (byKeyboard) $("play").focus({ preventScroll: true });
+  }
+  arrange();
+}
+
+/** Leave room for the words of the first screen. */
+const wide = matchMedia("(min-width: 900px)");
+function arrange() {
+  if (document.body.dataset.view === "player") picture.place(0, 0.04);
+  else picture.place(wide.matches ? 0.4 : 0, wide.matches ? -0.1 : 0);
+}
+
 // ---- Opening and playing -----------------------------------------------------------------
 
 function getEngine() {
   if (engine) return engine;
   // On an iPhone this keeps the sound on when the ring switch is off.
-  if ("audioSession" in navigator) navigator.audioSession.type = "playback";
+  if ("audioSession" in navigator) /** @type {any} */ (navigator).audioSession.type = "playback";
   engine = new Engine(settings, () => {
     describe();
     showPosition();
@@ -115,7 +136,7 @@ function getEngine() {
 /** Show the player for a new song and start it. */
 async function start(next, source) {
   const ticket = ++opening;
-  saving?.abort();
+  saving.cancel();
   document.body.classList.add("busy");
   report(`Opening ${next.title}…`);
   getEngine().context.resume(); // has to happen right after the click
@@ -125,7 +146,8 @@ async function start(next, source) {
     await engine.load(samples);
     if (ticket !== opening) return;
   } catch {
-    if (ticket === opening) report(`${next.title} could not be read as audio. MP3, M4A, WAV, FLAC and OGG usually work.`, true);
+    if (ticket === opening)
+      report(`${next.title} could not be read as audio. MP3, M4A, WAV, FLAC and OGG usually work.`, true);
     return;
   } finally {
     if (ticket === opening) document.body.classList.remove("busy");
@@ -135,42 +157,44 @@ async function start(next, source) {
   picture.listenTo(engine);
   $("title").textContent = song.title;
   document.title = `${song.title} · Binaural Bits`;
-  document.querySelectorAll("[data-sound]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.sound === song.sound));
-  });
+  listenButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.sound === song.sound)));
   showPlayer();
   report("");
   redrawOutline(new Float32Array(PEAKS));
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: "Binaural Bits" });
-  }
+  showOnMediaKeys(song.title);
   describe();
   play();
 }
 
-function openFile(file) {
+/** @param {File | undefined} file */
+async function openFile(file) {
   if (!file) return;
   const next = { title: titleOf(file.name), file };
-  start(next, async () => file).then(() => {
-    if (song !== next) return;
-    // The song already plays. Its outline follows as soon as the whole file has been read.
-    document.body.classList.add("reading");
-    readPeaks(file, PEAKS)
-      .then((values) => song === next && redrawOutline(values))
-      .catch(() => {}) // the song still plays, only without an outline
-      .finally(() => song === next && document.body.classList.remove("reading"));
-  });
+  await start(next, async () => file);
+  if (song !== next) return;
+  // The song already plays. Its outline follows as soon as the whole file has been read.
+  document.body.classList.add("reading");
+  try {
+    const values = await readPeaks(file, PEAKS);
+    if (song === next) redrawOutline(values);
+  } catch {
+    // The song still plays, only without an outline.
+  } finally {
+    if (song === next) document.body.classList.remove("reading");
+  }
 }
 
+/** @type {Map<string, Promise<AudioBuffer>>} */
 const sounds = new Map();
 
 /** Built-in sounds are calculated, not downloaded. Each one only once. */
 function prepare(name) {
   if (!sounds.has(name)) {
-    const { sampleRate } = getEngine().context;
+    const { context } = getEngine();
+    const { sampleRate } = context;
     const made = runJob("synthesise", { name, sampleRate }).then((result) => {
       const samples = new Float32Array(result);
-      const buffer = engine.context.createBuffer(1, samples.length, sampleRate);
+      const buffer = context.createBuffer(1, samples.length, sampleRate);
       buffer.copyToChannel(samples, 0);
       return buffer;
     });
@@ -192,7 +216,8 @@ async function play() {
     await engine.play();
   } catch (error) {
     // The browser wants a click first. The play button is right there.
-    if (error.name !== "NotAllowedError" && error.name !== "AbortError") report("The song could not be played.", true);
+    const expected = error instanceof DOMException && ["NotAllowedError", "AbortError"].includes(error.name);
+    if (!expected) report("The song could not be played.", true);
   }
 }
 
@@ -204,174 +229,100 @@ function seek(seconds) {
   showPosition();
 }
 
-function showPlayer() {
-  if (!$("welcome").hidden) {
-    const byKeyboard = $("welcome").querySelector(":focus-visible");
-    $("welcome").hidden = true;
-    $("player").hidden = false;
-    document.body.dataset.view = "player";
-    if (byKeyboard) $("play").focus({ preventScroll: true });
-  }
-  arrange();
-}
+const skip = (seconds) => seek(engine.track.position + seconds);
 
-/** Leave room for the words of the first screen. */
-const wide = matchMedia("(min-width: 900px)");
-function arrange() {
-  if (document.body.dataset.view === "player") picture.place(0, 0.04);
-  else picture.place(wide.matches ? 0.4 : 0, wide.matches ? -0.1 : 0);
+async function save() {
+  const { file, sound, title } = song;
+  const read = async () => {
+    const { context } = engine;
+    if (file) return readChannels(file, context.sampleRate);
+    const samples = (await prepare(sound)).getChannelData(0);
+    return { ears: [samples.slice().buffer, samples.slice().buffer], sampleRate: context.sampleRate };
+  };
+  await saving.start({ title, duration: engine.track.duration, repeats: !file, read }, settings);
 }
 
 // ---- Settings ----------------------------------------------------------------------------
 
 function change(update) {
   Object.assign(settings, update);
-  if ("beat" in update) engine?.setBeat(settings.beat);
-  if ("shared" in update) engine?.setShared(settings.shared);
-  if ("volume" in update) engine?.setVolume(settings.volume);
-  if ("mode" in update) {
-    engine?.setMode(settings.mode);
-    document.querySelector(`[name=mode][value=${settings.mode}]`).checked = true;
+  if (engine) {
+    if ("beat" in update) engine.setBeat(settings.beat);
+    if ("method" in update) engine.setMethod(settings.method);
+    if ("mode" in update) engine.setMode(settings.mode);
+    if ("shared" in update) engine.setShared(settings.shared);
+    if ("toneLevel" in update) engine.setToneLevel(settings.toneLevel);
+    if ("volume" in update) engine.setVolume(settings.volume);
   }
-  const { beat, volume, shared } = settings;
-  remember({ beat, volume, shared });
+  remember(settings);
   describe();
+  if (!("volume" in update)) announce(caption(settings));
   picture.wake();
 }
+
+const bend = (by) => {
+  const { from, to } = SETTINGS.beat;
+  change({ beat: Math.min(to, Math.max(from, settings.beat + by)) });
+};
 
 /** Some recordings differ so much between the ears that the beat gets lost. */
 let unlike = 0;
 function advise() {
-  const judged = engine.playing && settings.mode === "beat" && !settings.shared && settings.beat > 0 && settings.beat <= 10;
-  if (judged) unlike = picture.comparison.likeness < 0.6 ? unlike + 1 : 0;
-  $("advice").hidden = !(unlike > 12) || settings.shared;
-}
-
-// ---- Saving ------------------------------------------------------------------------------
-
-async function save() {
-  const { file, sound, title } = song;
-  if (engine.track.duration > LONGEST_SAVE) {
-    report("Songs longer than 20 minutes do not fit into a browser. The command line has no limit.", true);
-    return;
+  const { beat, method, mode, shared } = settings;
+  const helps = method === "shift" && !shared;
+  if (engine.playing && mode === "beat" && helps && beat > 0 && beat <= 10) {
+    unlike = picture.comparison.likeness < 0.6 ? unlike + 1 : 0;
   }
-  const job = new AbortController();
-  saving = job;
-  const cancelled = new Promise((_, reject) => {
-    job.signal.addEventListener("abort", () => reject(job.signal.reason));
-  });
-  const button = $("save");
-  const progress = (done) => {
-    button.style.setProperty("--done", done);
-    $("save-label").textContent = done ? `Saving ${Math.round(done * 100)}%` : "Reading the song…";
-  };
-  button.disabled = true;
-  $("cancel").hidden = false;
-  report("");
-  progress(0);
-  try {
-    const { sampleRate } = engine.context;
-    const channels = async () => {
-      const samples = (await prepare(sound)).getChannelData(0);
-      return [samples.slice().buffer, samples.slice().buffer];
-    };
-    const { beat, shared } = settings;
-    const work = async () => {
-      const ears = await (file ? readChannels(file, sampleRate) : channels());
-      // A built-in sound is saved without fades, so that it can still be repeated.
-      const input = { ears, sampleRate, settings: { beat, shared, ...(sound && { fade: 0 }) } };
-      return runJob("save", input, { progress, signal: job.signal });
-    };
-    const wav = await Promise.race([cancelled, work()]);
-    const name = `${title} - ${short(beat)} Hz beat.wav`;
-    await studio.deliver(new Blob([wav], { type: "audio/wav" }), name);
-    report(`Saved as ${name}`);
-  } catch (error) {
-    report(job.signal.aborted ? "" : "The song could not be saved. It may be too long for this device.", !job.signal.aborted);
-  } finally {
-    if (saving === job) saving = undefined;
-    button.disabled = false;
-    button.style.removeProperty("--done");
-    $("save-label").textContent = "Save as WAV";
-    $("cancel").hidden = true;
-  }
-}
-
-function deliver(blob, name) {
-  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  $("advice").hidden = !(unlike > 12 && helps);
 }
 
 // ---- Wiring ------------------------------------------------------------------------------
 
-document.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => $("file").click()));
-document.querySelectorAll("[data-sound]").forEach((button) => {
-  button.addEventListener("click", () => openSound(button.dataset.sound));
-});
-$("file").addEventListener("change", (event) => {
-  openFile(event.target.files[0]);
-  event.target.value = "";
-});
-$("play").addEventListener("click", toggle);
-$("seek").addEventListener("input", (event) => seek(Number(event.target.value)));
-$("save").addEventListener("click", save);
-$("cancel").addEventListener("click", () => saving?.abort());
-$("beat").addEventListener("input", (event) => change({ beat: Number(event.target.value) }));
-document.querySelectorAll("[data-beat]").forEach((button) => {
-  button.addEventListener("click", () => change({ beat: Number(button.dataset.beat) }));
-});
-$("volume").addEventListener("input", (event) => change({ volume: Number(event.target.value) ** 2 }));
-$("shared").addEventListener("change", (event) => change({ shared: event.target.checked }));
-$("advice").addEventListener("click", () => change({ shared: true }));
-document.querySelectorAll("[name=mode]").forEach((input) => {
-  input.addEventListener("change", () => change({ mode: input.value }));
-});
+/** @type {NodeListOf<HTMLElement>} */
+const listenButtons = document.querySelectorAll("[data-sound]");
 
-// Files can be dropped anywhere.
-const carriesFile = (event) => event.dataTransfer?.types.includes("Files");
-let inside = 0;
-const showDrop = (depth) => {
-  inside = depth;
-  document.body.classList.toggle("dropping", inside > 0);
-};
-addEventListener("dragenter", (event) => carriesFile(event) && showDrop(inside + 1));
-addEventListener("dragleave", (event) => carriesFile(event) && showDrop(Math.max(0, inside - 1)));
-addEventListener("dragover", (event) => carriesFile(event) && event.preventDefault());
-addEventListener("drop", (event) => {
-  if (!carriesFile(event)) return;
-  event.preventDefault();
-  showDrop(0);
-  openFile(event.dataTransfer.files[0]);
+listen("[data-open]", "click", () => $("file").click());
+listen("[data-sound]", "click", ({ dataset }) => openSound(dataset.sound));
+listen("#file", "change", (input) => {
+  openFile(input.files[0]);
+  input.value = "";
 });
+listen("#play", "click", toggle);
+listen("#seek", "input", ({ value }) => seek(Number(value)));
+listen("#save", "click", save);
+listen("#cancel", "click", () => saving.cancel());
+listen("#beat", "input", ({ value }) => change({ beat: Number(value) }));
+listen("[data-beat]", "click", ({ dataset }) => change({ beat: Number(dataset.beat) }));
+listen("#volume", "input", ({ value }) => change({ volume: Number(value) ** 2 }));
+listen("#tone-level", "input", ({ value }) => change({ toneLevel: Number(value) }));
+listen("#shared", "change", ({ checked }) => change({ shared: checked }));
+listen("#advice", "click", () => change({ shared: true }));
+listen("[name=mode]", "change", ({ value }) => change({ mode: value }));
+listen("[name=method]", "change", ({ value }) => change({ method: value }));
 
-const KEYS = {
-  " ": toggle,
-  ArrowLeft: () => seek(engine.track.position - SKIP),
-  ArrowRight: () => seek(engine.track.position + SKIP),
-  ArrowUp: () => change({ beat: Math.min(30, settings.beat + 0.5) }),
-  ArrowDown: () => change({ beat: Math.max(0, settings.beat - 0.5) }),
-  o: () => change({ mode: settings.mode === "original" ? "beat" : "original" }),
-};
-addEventListener("keydown", (event) => {
-  const action = KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
-  if (!song || !action || event.ctrlKey || event.metaKey || event.altKey) return;
-  // A focused control keeps its own keys.
-  if (event.target.closest?.("input, a") || (event.key === " " && event.target.closest?.("button"))) return;
-  event.preventDefault();
-  action();
+acceptDrops(openFile);
+useShortcuts(
+  {
+    " ": toggle,
+    ArrowLeft: () => skip(-SKIP),
+    ArrowRight: () => skip(SKIP),
+    ArrowUp: () => bend(0.5),
+    ArrowDown: () => bend(-0.5),
+    o: () => change({ mode: settings.mode === "original" ? "beat" : "original" }),
+  },
+  () => Boolean(song) && !$("check").open,
+);
+useMediaKeys({
+  play,
+  pause: () => engine.pause(),
+  seekbackward: () => skip(-SKIP),
+  seekforward: () => skip(SKIP),
+  seekto: ({ seekTime }) => seek(seekTime ?? 0),
 });
-
-if ("mediaSession" in navigator) {
-  const actions = {
-    play,
-    pause: () => engine.pause(),
-    seekbackward: () => seek(engine.track.position - SKIP),
-    seekforward: () => seek(engine.track.position + SKIP),
-    seekto: ({ seekTime }) => seek(seekTime),
-  };
-  for (const [name, action] of Object.entries(actions)) navigator.mediaSession.setActionHandler(name, action);
-}
+new HeadphoneCheck(
+  () => ({ context: getEngine().context, volume: settings.volume }),
+  () => engine?.playing && engine.pause(),
+);
 
 wide.addEventListener("change", arrange);
 arrange();
@@ -380,4 +331,5 @@ describe();
 setTimeout(() => prepare("chords"), 400);
 
 // For scripts/film.py and tests/test_studio.py.
-globalThis.studio = { settings, picture, showPlayer, describe, deliver };
+const studio = { settings, picture, showPlayer, describe, deliver: download };
+Object.assign(globalThis, { studio });

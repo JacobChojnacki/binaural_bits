@@ -5,6 +5,7 @@ import { synthesise } from "./sounds.js";
 
 /** Each task yields its progress from 0 to 1 and returns an ArrayBuffer. */
 export const TASKS = {
+  // biome-ignore lint/correctness/useYield: it is done in one step
   *synthesise({ name, sampleRate }) {
     return synthesise(name, sampleRate).buffer;
   },
@@ -16,8 +17,9 @@ export const TASKS = {
   },
 };
 
-if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
-  self.addEventListener("message", ({ data: { task, input } }) => {
+if ("importScripts" in globalThis) {
+  const page = /** @type {Worker} */ (/** @type {unknown} */ (globalThis));
+  page.addEventListener("message", ({ data: { task, input } }) => {
     try {
       const steps = TASKS[task](input);
       let shown = 0;
@@ -25,12 +27,12 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
       for (; !step.done; step = steps.next()) {
         if (step.value - shown < 0.01) continue;
         shown = step.value;
-        self.postMessage({ progress: shown });
+        page.postMessage({ progress: shown });
       }
-      self.postMessage({ result: step.value }, [step.value]);
+      page.postMessage({ result: step.value }, [step.value]);
     } catch (error) {
-      self.postMessage({ error: String(error?.message ?? error) });
+      page.postMessage({ error: String(error) });
     }
   });
-  self.postMessage({ ready: true });
+  page.postMessage({ ready: true });
 }

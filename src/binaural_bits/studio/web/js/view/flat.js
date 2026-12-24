@@ -10,6 +10,8 @@ const across = Float32Array.from({ length: POINTS }, (_, i) => (2 * i) / (POINTS
 const edge = across.map((x) => Math.cos((Math.PI / 2) * Math.abs(x) ** 3) ** 1.5);
 
 export class FlatLandscape {
+  camera = undefined; // it is always seen from the front
+
   constructor(canvas) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
@@ -25,6 +27,7 @@ export class FlatLandscape {
     context.clearRect(0, 0, width, height);
     const horizon = height * (0.34 - shift[1] / 3);
     const floor = height * 0.88;
+    const { re, im } = comparison.pose(phase);
 
     for (let row = 0; row < ROWS; row++) {
       const near = row / (ROWS - 1);
@@ -32,8 +35,8 @@ export class FlatLandscape {
       const base = horizon + (floor - horizon) * depth;
       const half = width * (0.24 + 0.22 * depth);
       const lift = height * (0.11 + 0.2 * depth) * (comparison.level[row] / comparison.loudest) ** 0.6;
-      const angle = Math.atan2(comparison.turnIm[row], comparison.turnRe[row]) + phase;
-      const agreement = Math.min(1, Math.hypot(comparison.turnRe[row], comparison.turnIm[row]));
+      const angle = Math.atan2(im[row], re[row]);
+      const agreement = Math.min(1, Math.hypot(re[row], im[row]));
       const spread = 2 * Math.PI * PITCHES[row] * WIDEST_DELAY;
 
       const line = new Path2D();

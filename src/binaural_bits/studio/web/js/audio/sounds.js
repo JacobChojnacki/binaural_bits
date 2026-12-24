@@ -69,7 +69,7 @@ function noise(sampleRate) {
   const im = new Float64Array(size);
   for (let k = 1; k < size / 2; k++) {
     const f = Math.max(60, (k * sampleRate) / size);
-    const magnitude = Math.sqrt(-2 * Math.log(1 - random()) / f);
+    const magnitude = Math.sqrt((-2 * Math.log(1 - random())) / f);
     const phase = 2 * Math.PI * random();
     re[k] = magnitude * Math.cos(phase);
     im[k] = magnitude * Math.sin(phase);
