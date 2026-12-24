@@ -2,6 +2,8 @@
 
 Turns any song into a version with a binaural beat, plays it live in the browser, and measures what each ear receives.
 
+**[Open the studio in the browser](https://jacobchojnacki.github.io/binaural_bits/)**. Nothing has to be installed, and songs never leave the device.
+
 ![A landscape of lines sweeps between the left ear, in blue, and the right ear, in yellow, while the loudness in each ear stays level. When both channels are mixed, the landscape stops and the loudness starts to pulse.](docs/studio.gif)
 
 *The studio, slowed down. First both ears are kept apart, as with headphones. Then both channels are mixed into one, and the beat moves from between the ears into the sound itself.*
@@ -25,7 +27,7 @@ There is also a second way, closer to what most studies use: the music is not to
 
 ## Try it
 
-The project needs [uv](https://docs.astral.sh/uv/) and headphones.
+The [studio](https://jacobchojnacki.github.io/binaural_bits/) runs in the browser. To run it from this repository, or to use the command line, the project needs [uv](https://docs.astral.sh/uv/) and headphones.
 
 ```bash
 git clone https://github.com/JacobChojnacki/binaural_bits
