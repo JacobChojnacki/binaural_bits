@@ -1,226 +1,383 @@
-import { Comparison, History, ROWS } from "./analysis.js";
-import { Engine, encodeWav, renderOffline } from "./engine.js";
-import { COLOURS, drawLandscape, drawTrace } from "./scene.js";
-import { makeSound } from "./sounds.js";
+import { Engine } from "./audio/engine.js";
+import { runJob } from "./audio/jobs.js";
+import { peaks, readChannels, readPeaks, titleOf } from "./audio/song.js";
+import { recall, remember } from "./settings.js";
+import { Picture } from "./view/picture.js";
+import { drawWaveform } from "./view/traces.js";
 
 const $ = (id) => document.getElementById(id);
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-/** The picture never sweeps faster than this, whatever the beat. Fast flicker can trigger seizures. */
-const SWEEPS_PER_SECOND = 1.2;
-const LONGEST_FILE = 20 * 60;
+const LONGEST_SAVE = 20 * 60; // seconds; the whole song has to fit into memory
+const SKIP = 5;
+const PEAKS = 1200;
+const SOUNDS = { chords: "Chords", noise: "Noise", tone: "Tone" };
 
-const state = { beat: 4, mode: "ears", volume: 0.6, sound: "chords", playing: false };
-const buffers = new Map();
+const settings = { ...recall({ beat: 4, volume: 0.6, shared: false }), mode: "beat" };
+/** The open song: its title, and either a file or the samples of a built-in sound. */
+let song;
+let outline = new Float32Array(PEAKS);
 let engine;
-let loading = 0;
+let opening = 0;
+let saving;
 
-const comparison = new Comparison();
-let history = new History();
-let phase = 0; // of the picture, in radians
-let heard = { time: 0, cycles: 0 }; // of the beat itself, on the audio clock
-let previous = performance.now();
+// The words come first: preparing the graphics card can take a moment.
+await new Promise((resolve) => {
+  requestAnimationFrame(() => setTimeout(resolve));
+  setTimeout(resolve, 200); // a page in the background gets no animation frames
+});
+const picture = new Picture(
+  {
+    landscape: $("landscape"),
+    left: $("side-left"),
+    right: $("side-right"),
+    traceLeft: $("trace-left"),
+    traceMatch: $("trace-match"),
+    traceRight: $("trace-right"),
+  },
+  settings,
+);
+
+// ---- Words -------------------------------------------------------------------------------
+
+const short = (value) => value.toFixed(1).replace(/\.0$/, "");
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 const CAPTIONS = {
-  ears: () =>
-    state.beat === 0
-      ? "The shift is set to zero, so nothing moves."
-      : `Neither ear alone contains the beat. The match between them swings ${format(state.beat)} times a second.`,
-  mixed: () =>
-    "Left and right are added together, as loudspeakers would do. The pulse is now in the sound itself.",
-  original: () => "No shift. Both ears receive the sound as it was.",
+  beat: () =>
+    settings.beat === 0
+      ? "The shift is set to zero, so there is no beat."
+      : `The middle notes are ${short(settings.beat / 2)} Hz lower on the left and ${short(settings.beat / 2)} Hz higher on the right. The beat is the difference: ${short(settings.beat)} times a second.`,
+  original: () => "The song as it was, without the shift.",
+  speakers: () => "Both ears get left and right added together, as from loudspeakers. The pulse is now in the sound itself.",
 };
 
-const format = (value) => value.toFixed(1).replace(/\.0$/, "");
+function report(message, isProblem = false) {
+  $("message").textContent = message;
+  $("message").classList.toggle("problem", isProblem);
+}
 
 function describe() {
-  $("beat-value").textContent = `${state.beat.toFixed(1)} Hz`;
-  $("beat").setAttribute("aria-valuetext", `${state.beat.toFixed(1)} hertz`);
-  $("caption").textContent = engine || state.playing ? CAPTIONS[state.mode]() : "Put on headphones, then press Play or open a song. Start at a low volume.";
-  const slower = state.playing && state.mode === "ears" ? state.beat / speed() : 1;
-  $("speed").textContent = slower > 1.05 ? `Picture slowed down ${format(slower)} times` : "";
-  $("play").textContent = state.playing ? "Pause" : "Play";
-  $("play").setAttribute("aria-pressed", String(state.playing));
+  const playing = Boolean(engine?.playing);
+  $("play").dataset.playing = playing;
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("beat").value = settings.beat;
+  $("beat").style.setProperty("--done", settings.beat / 30);
+  $("beat").setAttribute("aria-valuetext", `${short(settings.beat)} hertz`);
+  $("beat-value").textContent = short(settings.beat);
+  $("caption").textContent = CAPTIONS[settings.mode]();
+  const slower = settings.mode === "beat" ? settings.beat / picture.speed : 1;
+  $("speed").textContent = slower > 1.05 ? `Shown ${short(slower)} times slower` : "";
+  $("shared").checked = settings.shared;
+  $("volume").value = Math.sqrt(settings.volume);
+  if ("mediaSession" in navigator && song) navigator.mediaSession.playbackState = playing ? "playing" : "paused";
 }
 
-const speed = () => Math.min(state.beat, calm.matches ? 0.2 : SWEEPS_PER_SECOND);
-
-function report(message) {
-  $("message").textContent = message;
+/** Everything that moves with the song. Touches the page only when something visible changes. */
+let shown = "";
+function showPosition() {
+  if (!engine?.track) return;
+  const { position, duration } = engine.track;
+  const part = duration ? position / duration : 0;
+  const seen = `${Math.round(part * 600)} ${clock(position)} ${clock(duration)} ${$("wave").clientWidth}`;
+  if (seen === shown) return;
+  shown = seen;
+  drawWaveform($("wave"), outline, part);
+  $("time").textContent = `${clock(position)} / ${clock(duration)}`;
+  $("seek").max = duration || 1;
+  $("seek").value = position;
+  $("seek").setAttribute("aria-valuetext", `${clock(position)} of ${clock(duration)}`);
 }
 
-async function start() {
-  engine ??= new Engine(state.beat, state.mode, state.volume);
-  const ticket = ++loading;
-  if (!buffers.has(state.sound)) {
-    report("Preparing the sound…");
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    buffers.set(state.sound, makeSound(engine.context, state.sound));
-  }
-  if (ticket !== loading) return;
-  report("");
-  history = new History();
-  state.playing = true;
-  await engine.play(buffers.get(state.sound));
-  describe();
+function redrawOutline(values) {
+  outline = values;
+  shown = "";
+  showPosition();
 }
 
-async function toggle() {
-  if (!state.playing) await (engine?.source ? engine.resume() : start());
-  else await engine.pause();
-  state.playing = engine.context.state === "running";
-  describe();
+// ---- Opening and playing -----------------------------------------------------------------
+
+function getEngine() {
+  if (engine) return engine;
+  // On an iPhone this keeps the sound on when the ring switch is off.
+  if ("audioSession" in navigator) navigator.audioSession.type = "playback";
+  engine = new Engine(settings, () => {
+    describe();
+    showPosition();
+    picture.wake();
+  });
+  setInterval(() => {
+    showPosition();
+    advise();
+  }, 200);
+  return engine;
 }
 
-async function open(file) {
-  if (!file) return;
-  engine ??= new Engine(state.beat, state.mode, state.volume);
-  const ticket = ++loading;
-  report(`Opening ${file.name}…`);
+/** Show the player for a new song and start it. */
+async function start(next, source) {
+  const ticket = ++opening;
+  saving?.abort();
+  document.body.classList.add("busy");
+  report(`Opening ${next.title}…`);
+  getEngine().context.resume(); // has to happen right after the click
   try {
-    const buffer = await engine.context.decodeAudioData(await file.arrayBuffer());
-    if (ticket !== loading) return;
-    if (buffer.duration > LONGEST_FILE) {
-      report("Files longer than 20 minutes do not fit here. The command line has no limit.");
-      return;
-    }
-    buffers.set("file", buffer);
-    state.sound = "file";
-    document.querySelectorAll("[name=sound]").forEach((input) => (input.checked = false));
-    $("file-name").textContent = file.name;
-    await start();
+    const samples = await source();
+    if (ticket !== opening) return;
+    await engine.load(samples);
+    if (ticket !== opening) return;
   } catch {
-    report(`${file.name} could not be read as audio.`);
+    if (ticket === opening) report(`${next.title} could not be read as audio. MP3, M4A, WAV, FLAC and OGG usually work.`, true);
+    return;
+  } finally {
+    if (ticket === opening) document.body.classList.remove("busy");
+  }
+  song = next;
+  picture.forget();
+  picture.listenTo(engine);
+  $("title").textContent = song.title;
+  document.title = `${song.title} · Binaural Bits`;
+  document.querySelectorAll("[data-sound]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.sound === song.sound));
+  });
+  showPlayer();
+  report("");
+  redrawOutline(new Float32Array(PEAKS));
+  if ("mediaSession" in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: song.title, artist: "Binaural Bits" });
+  }
+  describe();
+  play();
+}
+
+function openFile(file) {
+  if (!file) return;
+  const next = { title: titleOf(file.name), file };
+  start(next, async () => file).then(() => {
+    if (song !== next) return;
+    // The song already plays. Its outline follows as soon as the whole file has been read.
+    document.body.classList.add("reading");
+    readPeaks(file, PEAKS)
+      .then((values) => song === next && redrawOutline(values))
+      .catch(() => {}) // the song still plays, only without an outline
+      .finally(() => song === next && document.body.classList.remove("reading"));
+  });
+}
+
+const sounds = new Map();
+
+/** Built-in sounds are calculated, not downloaded. Each one only once. */
+function prepare(name) {
+  if (!sounds.has(name)) {
+    const { sampleRate } = getEngine().context;
+    const made = runJob("synthesise", { name, sampleRate }).then((result) => {
+      const samples = new Float32Array(result);
+      const buffer = engine.context.createBuffer(1, samples.length, sampleRate);
+      buffer.copyToChannel(samples, 0);
+      return buffer;
+    });
+    made.catch(() => sounds.delete(name));
+    sounds.set(name, made);
+  }
+  return sounds.get(name);
+}
+
+async function openSound(name) {
+  const next = { title: SOUNDS[name], sound: name };
+  document.body.classList.remove("reading");
+  await start(next, () => prepare(name));
+  if (song === next) redrawOutline(peaks([(await prepare(name)).getChannelData(0)], PEAKS));
+}
+
+async function play() {
+  try {
+    await engine.play();
+  } catch (error) {
+    // The browser wants a click first. The play button is right there.
+    if (error.name !== "NotAllowedError" && error.name !== "AbortError") report("The song could not be played.", true);
   }
 }
+
+const toggle = () => (engine.playing ? engine.pause() : play());
+
+function seek(seconds) {
+  const { duration } = engine.track;
+  engine.track.position = Math.min(Math.max(0, seconds), Math.max(0, duration - 0.05));
+  showPosition();
+}
+
+function showPlayer() {
+  if (!$("welcome").hidden) {
+    const byKeyboard = $("welcome").querySelector(":focus-visible");
+    $("welcome").hidden = true;
+    $("player").hidden = false;
+    document.body.dataset.view = "player";
+    if (byKeyboard) $("play").focus({ preventScroll: true });
+  }
+  arrange();
+}
+
+/** Leave room for the words of the first screen. */
+const wide = matchMedia("(min-width: 900px)");
+function arrange() {
+  if (document.body.dataset.view === "player") picture.place(0, 0.04);
+  else picture.place(wide.matches ? 0.4 : 0, wide.matches ? -0.1 : 0);
+}
+
+// ---- Settings ----------------------------------------------------------------------------
+
+function change(update) {
+  Object.assign(settings, update);
+  if ("beat" in update) engine?.setBeat(settings.beat);
+  if ("shared" in update) engine?.setShared(settings.shared);
+  if ("volume" in update) engine?.setVolume(settings.volume);
+  if ("mode" in update) {
+    engine?.setMode(settings.mode);
+    document.querySelector(`[name=mode][value=${settings.mode}]`).checked = true;
+  }
+  const { beat, volume, shared } = settings;
+  remember({ beat, volume, shared });
+  describe();
+  picture.wake();
+}
+
+/** Some recordings differ so much between the ears that the beat gets lost. */
+let unlike = 0;
+function advise() {
+  const judged = engine.playing && settings.mode === "beat" && !settings.shared && settings.beat > 0 && settings.beat <= 10;
+  if (judged) unlike = picture.comparison.likeness < 0.6 ? unlike + 1 : 0;
+  $("advice").hidden = !(unlike > 12) || settings.shared;
+}
+
+// ---- Saving ------------------------------------------------------------------------------
 
 async function save() {
+  const { file, sound, title } = song;
+  if (engine.track.duration > LONGEST_SAVE) {
+    report("Songs longer than 20 minutes do not fit into a browser. The command line has no limit.", true);
+    return;
+  }
+  const job = new AbortController();
+  saving = job;
+  const cancelled = new Promise((_, reject) => {
+    job.signal.addEventListener("abort", () => reject(job.signal.reason));
+  });
   const button = $("save");
+  const progress = (done) => {
+    button.style.setProperty("--done", done);
+    $("save-label").textContent = done ? `Saving ${Math.round(done * 100)}%` : "Reading the song…";
+  };
   button.disabled = true;
+  $("cancel").hidden = false;
+  report("");
+  progress(0);
   try {
-    engine ??= new Engine(state.beat, state.mode, state.volume);
-    if (!buffers.has(state.sound)) buffers.set(state.sound, makeSound(engine.context, state.sound));
-    report("Rendering…");
-    const buffer = buffers.get(state.sound);
-    const blob = encodeWav(await renderOffline(buffer, state.beat, state.mode), buffer.sampleRate);
-    const link = Object.assign(document.createElement("a"), {
-      href: URL.createObjectURL(blob),
-      download: `binaural-${format(state.beat)}Hz.wav`,
-    });
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-    report("Saved.");
-  } catch {
-    report("The recording could not be saved.");
+    const { sampleRate } = engine.context;
+    const channels = async () => {
+      const samples = (await prepare(sound)).getChannelData(0);
+      return [samples.slice().buffer, samples.slice().buffer];
+    };
+    const { beat, shared } = settings;
+    const work = async () => {
+      const ears = await (file ? readChannels(file, sampleRate) : channels());
+      // A built-in sound is saved without fades, so that it can still be repeated.
+      const input = { ears, sampleRate, settings: { beat, shared, ...(sound && { fade: 0 }) } };
+      return runJob("save", input, { progress, signal: job.signal });
+    };
+    const wav = await Promise.race([cancelled, work()]);
+    const name = `${title} - ${short(beat)} Hz beat.wav`;
+    await studio.deliver(new Blob([wav], { type: "audio/wav" }), name);
+    report(`Saved as ${name}`);
+  } catch (error) {
+    report(job.signal.aborted ? "" : "The song could not be saved. It may be too long for this device.", !job.signal.aborted);
   } finally {
+    if (saving === job) saving = undefined;
     button.disabled = false;
+    button.style.removeProperty("--done");
+    $("save-label").textContent = "Save as WAV";
+    $("cancel").hidden = true;
   }
 }
 
-/** Before anything plays, the landscape shows an even mix of all pitches. */
-function rest(elapsed) {
-  for (let row = 0; row < ROWS; row++) {
-    const target = 0.55 + 0.35 * Math.sin(row * 0.55) * Math.sin(row * 0.21 + 1);
-    comparison.level[row] += 0.05 * (target - comparison.level[row]);
-    comparison.turnRe[row] = 1;
-    comparison.turnIm[row] = 0;
-  }
-  comparison.loudest = 1;
-  phase += 2 * Math.PI * elapsed * (calm.matches ? 0 : 0.25);
+function deliver(blob, name) {
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-/** Take in what was heard up to `now`, a time on the audio clock. */
-function listen(samples, sampleRate, now, elapsed) {
-  comparison.update(samples, sampleRate, 1 - Math.exp(-elapsed / 0.12));
-  history.update(samples, sampleRate, now);
-  heard = { time: now, cycles: heard.cycles + state.beat * (now - heard.time) };
-  if (state.mode === "ears") phase += 2 * Math.PI * elapsed * speed();
-  else phase = Math.atan2(Math.sin(phase), Math.cos(phase)) * Math.exp(-elapsed / 0.15);
-}
+// ---- Wiring ------------------------------------------------------------------------------
 
-function traces() {
-  // Like an oscilloscope, the traces wait for the right moment of the beat, so that they
-  // move at the same comfortable speed as the landscape.
-  let end = heard.time - 0.08;
-  let span = 3;
-  if (state.beat > 0 && state.mode !== "original") {
-    const shown = phase / (2 * Math.PI);
-    const cycles = heard.cycles - 0.08 * state.beat;
-    if (state.mode === "ears" && state.beat > speed()) end -= (((cycles - shown) % 1) + 1) % 1 / state.beat;
-    span = Math.min(3, Math.max(0.25, 5 / state.beat));
-  }
-  const [left, right, match] = ["left", "right", "match"].map((name) => history.slice(name, end, span, 160));
-  const top = 1.15 * Math.max(1e-4, ...left.filter((x) => x === x), ...right.filter((x) => x === x));
-  drawTrace($("trace-left"), left, COLOURS.left, 0, top);
-  drawTrace($("trace-match"), match, COLOURS.middle, -1, 1);
-  drawTrace($("trace-right"), right, COLOURS.right, 0, top);
-}
-
-let sway = 0;
-let pointer = 0;
-let filming = false;
-
-function frame(now) {
-  if (filming) return;
-  const elapsed = Math.min(0.1, (now - previous) / 1000);
-  previous = now;
-  if (state.playing) listen(engine.read(), engine.context.sampleRate, engine.context.currentTime, elapsed);
-  else if (!engine) rest(elapsed);
-  sway += (pointer - sway) * Math.min(1, elapsed * 3);
-  drawLandscape($("landscape"), comparison, phase, calm.matches ? 0 : sway);
-  if (engine) traces();
-  requestAnimationFrame(frame);
-}
-
-/** Draw the page for one moment of a finished recording, for `scripts/film.py`. */
-function film(samples, sampleRate, now, elapsed) {
-  filming = state.playing = true;
-  listen(samples, sampleRate, now, elapsed);
-  drawLandscape($("landscape"), comparison, phase);
-  traces();
-  describe();
-}
-
-$("play").addEventListener("click", toggle);
-$("save").addEventListener("click", save);
-$("beat").addEventListener("input", (event) => {
-  state.beat = Number(event.target.value);
-  engine?.setBeat(state.beat);
-  describe();
+document.querySelectorAll("[data-open]").forEach((button) => button.addEventListener("click", () => $("file").click()));
+document.querySelectorAll("[data-sound]").forEach((button) => {
+  button.addEventListener("click", () => openSound(button.dataset.sound));
 });
-$("volume").addEventListener("input", (event) => {
-  state.volume = Number(event.target.value) ** 2;
-  engine?.setVolume(state.volume);
-});
-document.querySelectorAll("[name=sound]").forEach((input) =>
-  input.addEventListener("change", () => {
-    state.sound = input.value;
-    $("file-name").textContent = "Open a song";
-    start();
-  }),
-);
-document.querySelectorAll("[name=mode]").forEach((input) =>
-  input.addEventListener("change", () => {
-    state.mode = input.value;
-    engine?.setMode(state.mode);
-    describe();
-  }),
-);
 $("file").addEventListener("change", (event) => {
-  open(event.target.files[0]);
+  openFile(event.target.files[0]);
   event.target.value = "";
 });
-addEventListener("dragover", (event) => event.preventDefault());
-addEventListener("drop", (event) => {
-  event.preventDefault();
-  open(event.dataTransfer.files[0]);
+$("play").addEventListener("click", toggle);
+$("seek").addEventListener("input", (event) => seek(Number(event.target.value)));
+$("save").addEventListener("click", save);
+$("cancel").addEventListener("click", () => saving?.abort());
+$("beat").addEventListener("input", (event) => change({ beat: Number(event.target.value) }));
+document.querySelectorAll("[data-beat]").forEach((button) => {
+  button.addEventListener("click", () => change({ beat: Number(button.dataset.beat) }));
 });
-addEventListener("pointermove", (event) => {
-  pointer = 1 - (2 * event.clientX) / innerWidth;
+$("volume").addEventListener("input", (event) => change({ volume: Number(event.target.value) ** 2 }));
+$("shared").addEventListener("change", (event) => change({ shared: event.target.checked }));
+$("advice").addEventListener("click", () => change({ shared: true }));
+document.querySelectorAll("[name=mode]").forEach((input) => {
+  input.addEventListener("change", () => change({ mode: input.value }));
 });
 
+// Files can be dropped anywhere.
+const carriesFile = (event) => event.dataTransfer?.types.includes("Files");
+let inside = 0;
+const showDrop = (depth) => {
+  inside = depth;
+  document.body.classList.toggle("dropping", inside > 0);
+};
+addEventListener("dragenter", (event) => carriesFile(event) && showDrop(inside + 1));
+addEventListener("dragleave", (event) => carriesFile(event) && showDrop(Math.max(0, inside - 1)));
+addEventListener("dragover", (event) => carriesFile(event) && event.preventDefault());
+addEventListener("drop", (event) => {
+  if (!carriesFile(event)) return;
+  event.preventDefault();
+  showDrop(0);
+  openFile(event.dataTransfer.files[0]);
+});
+
+const KEYS = {
+  " ": toggle,
+  ArrowLeft: () => seek(engine.track.position - SKIP),
+  ArrowRight: () => seek(engine.track.position + SKIP),
+  ArrowUp: () => change({ beat: Math.min(30, settings.beat + 0.5) }),
+  ArrowDown: () => change({ beat: Math.max(0, settings.beat - 0.5) }),
+  o: () => change({ mode: settings.mode === "original" ? "beat" : "original" }),
+};
+addEventListener("keydown", (event) => {
+  const action = KEYS[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+  if (!song || !action || event.ctrlKey || event.metaKey || event.altKey) return;
+  // A focused control keeps its own keys.
+  if (event.target.closest?.("input, a") || (event.key === " " && event.target.closest?.("button"))) return;
+  event.preventDefault();
+  action();
+});
+
+if ("mediaSession" in navigator) {
+  const actions = {
+    play,
+    pause: () => engine.pause(),
+    seekbackward: () => seek(engine.track.position - SKIP),
+    seekforward: () => seek(engine.track.position + SKIP),
+    seekto: ({ seekTime }) => seek(seekTime),
+  };
+  for (const [name, action] of Object.entries(actions)) navigator.mediaSession.setActionHandler(name, action);
+}
+
+wide.addEventListener("change", arrange);
+arrange();
 describe();
-requestAnimationFrame(frame);
+// The first built-in sound is made ready in the background, so that it starts at once.
+setTimeout(() => prepare("chords"), 400);
 
 // For scripts/film.py and tests/test_studio.py.
-globalThis.studio = { state, film, renderOffline, makeSound };
+globalThis.studio = { settings, picture, showPlayer, describe, deliver };

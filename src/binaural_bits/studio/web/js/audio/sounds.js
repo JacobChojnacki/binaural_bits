@@ -1,6 +1,6 @@
 // Sounds made from scratch. Each one is a seamless loop, identical in both ears.
 
-import { fft } from "./dsp.js";
+import { Transform } from "./dsp.js";
 
 const LEVEL = 0.12;
 
@@ -39,7 +39,7 @@ function chords(sampleRate, bar = 6, overlap = 1.5) {
     Math.sin((Math.PI / 2) * Math.min(1, i / ramp, (length - i) / ramp)),
   );
   CHORDS.forEach((chord, index) => {
-    const start = Math.round((index * bar - overlap) * sampleRate) + out.length;
+    const start = (Math.round((index * bar - overlap) * sampleRate) + out.length) % out.length;
     for (const note of chord) {
       const pitch = 440 * 2 ** ((note - 69) / 12);
       for (let overtone = 1; overtone <= 8; overtone++) {
@@ -49,9 +49,12 @@ function chords(sampleRate, bar = 6, overlap = 1.5) {
         const phase = 2 * Math.PI * random();
         const gain = overtone ** -1.4;
         let [x, y] = [gain * Math.cos(phase), gain * Math.sin(phase)];
-        for (let i = 0; i < length; i++) {
-          out[(start + i) % out.length] += envelope[i] * y;
-          [x, y] = [x * c - y * s, x * s + y * c];
+        for (let i = 0, at = start; i < length; i++) {
+          out[at] += envelope[i] * y;
+          const next = x * c - y * s;
+          y = x * s + y * c;
+          x = next;
+          if (++at === out.length) at = 0;
         }
       }
     }
@@ -71,7 +74,7 @@ function noise(sampleRate) {
     re[k] = magnitude * Math.cos(phase);
     im[k] = magnitude * Math.sin(phase);
   }
-  fft(re, im);
+  new Transform(size).forward(re, im);
   return Float32Array.from(re);
 }
 
@@ -81,9 +84,7 @@ function tone(sampleRate) {
 
 const RECIPES = { chords, noise, tone };
 
-export function makeSound(context, name) {
-  const samples = level(RECIPES[name](context.sampleRate));
-  const buffer = context.createBuffer(1, samples.length, context.sampleRate);
-  buffer.copyToChannel(samples, 0);
-  return buffer;
+/** Samples of one built-in sound, for one channel. */
+export function synthesise(name, sampleRate) {
+  return level(RECIPES[name](sampleRate));
 }

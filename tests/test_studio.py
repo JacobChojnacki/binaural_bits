@@ -1,6 +1,7 @@
-"""The studio and the Python package are two implementations of one method.
+"""The studio in a real browser.
 
-Here the browser renders the sound and Python measures it. Skipped without a browser:
+The studio and the Python package are two implementations of one method, so the browser renders
+the sound here and Python measures it. Skipped without a browser:
 ``uv sync --group film`` and ``playwright install chromium``.
 """
 
@@ -13,73 +14,219 @@ from threading import Thread
 
 import numpy as np
 import pytest
+import soundfile
 
-from binaural_bits import ArraySource, BeatPath, RenderConfig, measure
+from binaural_bits import ArraySource, BeatPath, Carrier, RenderConfig, measure
 from binaural_bits import render as render_python
 
 playwright = pytest.importorskip("playwright.sync_api")
+expect = playwright.expect
 WEB = Path(__file__).parents[1] / "src/binaural_bits/studio/web"
+RATE = 44_100
 
-RENDER = """async ([sound, beat, mode]) => {
-  const context = new OfflineAudioContext(1, 1, 44100);
-  const channels = await studio.renderOffline(studio.makeSound(context, sound), beat, mode);
-  const pack = (samples) => {
-    const bytes = new Uint8Array(samples.slice(0, 8 * 44100).buffer);
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 32768)
-      text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    return btoa(text);
-  };
-  return channels.map(pack);
-}"""
+TOOLS = """
+const { synthesise } = await import("/js/audio/sounds.js");
+const { renderInPlace } = await import("/js/audio/render.js");
+const { buildShifter } = await import("/js/audio/engine.js");
+const stereo = (name) => {
+  const samples = synthesise(name, 44100).subarray(0, 8 * 44100);
+  // The right ear gets some sound of its own, as in a real recording.
+  return [samples.slice(), samples.map((x, i) => 0.8 * x + 0.3 * samples[(i + 9000) % samples.length])];
+};
+const pack = (samples) => {
+  const bytes = new Uint8Array(samples.slice().buffer);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(text);
+};
+"""
+
+SAVED = f"""async ([sound, settings]) => {{ {TOOLS}
+  const ears = stereo(sound);
+  for (const _ of renderInPlace(ears, 44100, settings));
+  return ears.map(pack);
+}}"""
+
+LIVE = f"""async ([sound, beat, shared]) => {{ {TOOLS}
+  const ears = stereo(sound);
+  const context = new OfflineAudioContext(2, ears[0].length, 44100);
+  const buffer = context.createBuffer(2, ears[0].length, 44100);
+  ears.forEach((samples, ear) => buffer.copyToChannel(samples, ear));
+  const shifter = buildShifter(context, beat, shared);
+  const source = new AudioBufferSourceNode(context, {{ buffer }});
+  source.connect(shifter.input);
+  shifter.shifted.connect(context.destination);
+  source.start();
+  const result = await context.startRendering();
+  return [0, 1].map((ear) => pack(result.getChannelData(ear).subarray(shifter.delay)));
+}}"""
 
 
 class Quiet(SimpleHTTPRequestHandler):
+    extensions_map = SimpleHTTPRequestHandler.extensions_map | {".js": "text/javascript"}
+
     def log_message(self, *args):
         pass
 
 
 @pytest.fixture(scope="module")
-def page():
+def address():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(WEB)))
     Thread(target=server.serve_forever, daemon=True).start()
-    with playwright.sync_playwright() as p:
-        try:
-            browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        except playwright.Error as error:
-            pytest.skip(f"no browser: {str(error).splitlines()[0]}")
-        page = browser.new_page()
-        problems = []
-        page.on("pageerror", lambda error: problems.append(str(error)))
-        page.goto(f"http://127.0.0.1:{server.server_address[1]}")
-        page.wait_for_function("globalThis.studio")
-        yield page
-        assert not problems
-        browser.close()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
 
 
-def render(page, sound, beat, mode="ears"):
-    left, right = page.evaluate(RENDER, [sound, beat, mode])
-    return np.stack([np.frombuffer(base64.b64decode(c), dtype=np.float32) for c in (left, right)])
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM"),
+                args=["--autoplay-policy=no-user-gesture-required", "--enable-unsafe-swiftshader"],
+            )
+        except playwright.Error as error:
+            pytest.skip(f"no browser: {str(error).splitlines()[0]}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser, address):
+    # A small window keeps the drawing cheap on a computer without a graphics card.
+    page = browser.new_page(viewport={"width": 900, "height": 700}, base_url=address)
+    problems = []
+    page.on("pageerror", lambda error: problems.append(str(error)))
+    yield page
+    page.close()
+    assert not problems
+
+
+@pytest.fixture(scope="module")
+def song(tmp_path_factory):
+    path = tmp_path_factory.mktemp("songs") / "my_song.wav"
+    noise = np.random.default_rng(5).normal(0, 0.1, (12 * RATE, 1)).repeat(2, axis=1)
+    soundfile.write(path, noise, RATE)
+    return path
+
+
+def unpack(channels):
+    return np.stack([np.frombuffer(base64.b64decode(c), dtype=np.float32) for c in channels])
+
+
+def saved(page, sound, **settings):
+    page.goto("/")
+    return unpack(page.evaluate(SAVED, [sound, settings]))
+
+
+def open_song(page, song):
+    page.goto("/")
+    page.set_input_files("#file", song)
+    expect(page.locator("#title")).to_have_text(song.stem.replace("_", " "))
+
+
+# ---- Sound ----
 
 
 @pytest.mark.parametrize(("sound", "beat"), [("chords", 4), ("chords", 14.5), ("noise", 10)])
-def test_the_browser_makes_the_requested_beat(page, sound, beat):
-    reading = measure(render(page, sound, beat), 44_100)
+def test_the_requested_beat_is_there(page, sound, beat):
+    reading = measure(saved(page, sound, beat=beat, shared=True), RATE)
     assert reading.beat_hz == pytest.approx(beat, abs=0.02)
     assert reading.strength > 0.8
-    assert reading.balance_db == pytest.approx(0, abs=0.1)
 
 
-@pytest.mark.parametrize("mode", ["original", "mixed"])
+@pytest.mark.parametrize("mode", ["original", "speakers"])
 def test_other_modes_leave_no_beat_between_the_ears(page, mode):
-    assert not measure(render(page, "noise", 10, mode), 44_100).found
+    assert not measure(saved(page, "noise", beat=10, mode=mode), RATE).found
 
 
-def test_both_implementations_agree_sample_by_sample(page):
-    original = render(page, "noise", 0, "original")
-    ours = render_python(ArraySource(original, 44_100), RenderConfig(BeatPath.constant(5), fade=0)).audio
-    theirs = render(page, "noise", 5)
-    middle = slice(44_100, 7 * 44_100)
-    assert theirs[:, middle] == pytest.approx(ours[:, middle], abs=2e-3)
+@pytest.mark.parametrize("carrier", list(Carrier))
+def test_browser_and_python_agree_sample_by_sample(page, carrier):
+    original = saved(page, "noise", beat=0, mode="original", fade=0)
+    theirs = saved(page, "noise", beat=5, shared=carrier is Carrier.SHARED)
+    ours = render_python(ArraySource(original, RATE), RenderConfig(BeatPath.constant(5), carrier=carrier))
+    assert theirs == pytest.approx(ours.audio, abs=1e-6)
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_what_is_heard_is_what_is_saved(page, shared):
+    file = saved(page, "noise", beat=5, shared=shared, fade=0)
+    live = unpack(page.evaluate(LIVE, ["noise", 5, shared]))
+    middle = slice(RATE, 7 * RATE)
+    assert live[:, middle] == pytest.approx(file[:, middle], abs=2e-3)
+
+
+# ---- Page ----
+
+
+def test_a_song_can_be_opened_played_and_saved(page, song):
+    open_song(page, song)
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
+    page.click("[data-beat='10']")
+    with page.expect_download() as download:
+        page.click("#save")
+    assert download.value.suggested_filename == "my song - 10 Hz beat.wav"
+    audio, rate = soundfile.read(download.value.path(), dtype="float32")
+    assert len(audio) / rate == pytest.approx(12, abs=0.01)
+    assert measure(audio.T, rate).beat_hz == pytest.approx(10, abs=0.02)
+
+
+def test_the_keyboard_controls_the_player(page, song):
+    open_song(page, song)
+    page.keyboard.press("Space")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Play")
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#time")).to_contain_text("0:05")
+    page.keyboard.press("ArrowUp")
+    expect(page.locator("#beat-value")).to_have_text("4.5")
+    page.keyboard.press("o")
+    expect(page.get_by_role("radio", name="Original")).to_be_checked()
+
+
+def test_settings_are_remembered(page, song):
+    open_song(page, song)
+    page.click("[data-beat='15']")
+    page.click("#shared")
+    page.reload()
+    page.set_input_files("#file", song)
+    expect(page.locator("#beat-value")).to_have_text("15")
+    expect(page.locator("#shared")).to_be_checked()
+
+
+def test_a_broken_file_is_explained_and_the_page_stays_usable(page, tmp_path):
+    broken = tmp_path / "notes.mp3"
+    broken.write_text("this is not a song")
+    page.goto("/")
+    page.set_input_files("#file", broken)
+    expect(page.locator("#message")).to_contain_text("notes could not be read as audio")
+    page.locator("#welcome").get_by_role("button", name="Noise").click()
+    expect(page.locator("#title")).to_have_text("Noise")
+
+
+def test_saving_can_be_cancelled(page, song):
+    open_song(page, song)
+    page.route("**/worker.js", lambda route: None)  # never answers, so saving never ends
+    page.click("#save")
+    page.click("#cancel")
+    expect(page.locator("#save-label")).to_have_text("Save as WAV")
+
+
+def test_it_works_without_workers_and_without_a_graphics_card(page, song):
+    page.add_init_script("""
+      delete globalThis.Worker;
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+        return kind === "webgl2" ? null : original.call(this, kind, ...rest);
+      };
+    """)
+    open_song(page, song)
+    with page.expect_download() as download:
+        page.click("#save")
+    audio, rate = soundfile.read(download.value.path(), dtype="float32")
+    assert measure(audio.T, rate).beat_hz == pytest.approx(4, abs=0.02)
+
+
+def test_a_paused_page_stops_drawing(page, song):
+    open_song(page, song)
+    page.keyboard.press("Space")
+    page.wait_for_function("!studio.picture.running")

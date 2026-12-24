@@ -1,6 +1,6 @@
 // From the samples of two ears to the numbers behind the picture.
 
-import { BAND, fft } from "./dsp.js";
+import { BAND, Transform } from "./dsp.js";
 
 export const ROWS = 56;
 const SIZE = 2048;
@@ -26,31 +26,46 @@ export class Comparison {
     this.turnIm = new Float32Array(ROWS);
     this.rotation = 0;
     this.loudest = 1e-6;
+    /** From 0, two unrelated ears, to 1, the same sound in both apart from the shift. */
+    this.likeness = 1;
+    this.transform = new Transform(SIZE);
+    this.crossRe = new Float64Array(SIZE / 2);
+    this.crossIm = new Float64Array(SIZE / 2);
     this.window = Float64Array.from({ length: SIZE }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / SIZE));
-    this.buffers = Array.from({ length: 4 }, () => new Float64Array(SIZE));
+    this.buffers = Array.from({ length: 2 }, () => new Float64Array(SIZE));
   }
 
   update([left, right], sampleRate, blend) {
-    const [lr, li, rr, ri] = this.buffers;
+    const [re, im] = this.buffers;
     const start = left.length - SIZE;
     for (let i = 0; i < SIZE; i++) {
-      lr[i] = left[start + i] * this.window[i];
-      rr[i] = right[start + i] * this.window[i];
+      re[i] = left[start + i] * this.window[i];
+      im[i] = right[start + i] * this.window[i];
     }
-    li.fill(0);
-    ri.fill(0);
-    fft(lr, li);
-    fft(rr, ri);
-
+    // One transform serves both ears: left went in as the real part, right as the imaginary.
+    this.transform.forward(re, im);
     const bin = sampleRate / SIZE;
-    const cross = (k) => [rr[k] * lr[k] + ri[k] * li[k], ri[k] * lr[k] - rr[k] * li[k]];
-    let [re, im] = [0, 0];
-    for (let k = Math.ceil(BAND.low / bin); k * bin < BAND.high; k++) {
-      const [x, y] = cross(k);
-      re += x;
-      im += y;
+    const first = Math.ceil((BAND.low * 0.9) / bin);
+    const last = Math.ceil((BAND.high * 1.1) / bin);
+    const [crossRe, crossIm] = [this.crossRe, this.crossIm];
+    let [sumRe, sumIm, sumLeft, sumRight] = [0, 0, 0, 0];
+    for (let k = first; k <= last; k++) {
+      const m = SIZE - k;
+      const lr = re[k] + re[m];
+      const li = im[k] - im[m];
+      const rr = im[k] + im[m];
+      const ri = re[m] - re[k];
+      crossRe[k] = (rr * lr + ri * li) / 4;
+      crossIm[k] = (ri * lr - rr * li) / 4;
+      if (k * bin < BAND.low || k * bin >= BAND.high) continue;
+      sumRe += crossRe[k];
+      sumIm += crossIm[k];
+      sumLeft += (lr * lr + li * li) / 4;
+      sumRight += (rr * rr + ri * ri) / 4;
     }
-    this.rotation = Math.atan2(im, re);
+    const power = Math.sqrt(sumLeft * sumRight);
+    if (power > 1e-6) this.likeness += 0.1 * blend * (Math.hypot(sumRe, sumIm) / power - this.likeness);
+    this.rotation = Math.atan2(sumIm, sumRe);
     const [c, s] = [Math.cos(this.rotation), -Math.sin(this.rotation)];
 
     let peak = 0;
@@ -60,7 +75,7 @@ export class Comparison {
       let [energy, x, y] = [0, 0, 0];
       for (let k = Math.ceil((pitch - reach) / bin); k * bin <= pitch + reach; k++) {
         const weight = 1 - Math.abs(k * bin - pitch) / (reach + bin);
-        const [a, b] = cross(k);
+        const [a, b] = [crossRe[k], crossIm[k]];
         energy += weight * Math.hypot(a, b);
         x += weight * a;
         y += weight * b;

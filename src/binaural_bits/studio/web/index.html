@@ -4,54 +4,99 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Binaural Bits</title>
-<meta name="description" content="Hear and see how two steady sounds, one in each ear, turn into a beat.">
+<meta name="description" content="Add a binaural beat to any song, hear it and see it. Everything runs in the browser.">
+<meta name="theme-color" content="#0a0c12">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230a0c12'/><path d='M4 16q4-14 8 0t8 0' fill='none' stroke='%233f8cff' stroke-width='3'/><path d='M12 16q4-14 8 0t8 0' fill='none' stroke='%23f6c91c' stroke-width='3'/></svg>">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/settings.js">
+<link rel="modulepreload" href="js/audio/engine.js">
+<link rel="modulepreload" href="js/audio/dsp.js">
+<link rel="modulepreload" href="js/audio/jobs.js">
+<link rel="modulepreload" href="js/audio/song.js">
+<link rel="modulepreload" href="js/audio/analysis.js">
+<link rel="modulepreload" href="js/view/picture.js">
+<link rel="modulepreload" href="js/view/landscape.js">
+<link rel="modulepreload" href="js/view/shaders.js">
+<link rel="modulepreload" href="js/view/camera.js">
+<link rel="modulepreload" href="js/view/colours.js">
+<link rel="modulepreload" href="js/view/flat.js">
+<link rel="modulepreload" href="js/view/traces.js">
 </head>
-<body>
+<body data-view="welcome">
 <main>
   <section class="stage">
-    <canvas id="landscape" role="img" aria-label="A landscape of lines. Its ridges sweep between the left ear, in blue, and the right ear, in yellow."></canvas>
     <header>
       <p class="name">Binaural Bits</p>
-      <h1>A beat that neither ear receives</h1>
-      <p class="lead">Each ear gets a steady sound, a few hertz apart from the other. The pulse appears only where the brain compares the two. Any song can carry it. Headphones are needed.</p>
-    </header>
-    <div class="desk">
-      <div class="ears"><span>Left ear</span><span id="speed"></span><span>Right ear</span></div>
-      <div class="traces">
-        <figure><canvas id="trace-left"></canvas><figcaption>Loudness, left ear</figcaption></figure>
-        <figure><canvas id="trace-match"></canvas><figcaption>Match between the ears</figcaption></figure>
-        <figure><canvas id="trace-right"></canvas><figcaption>Loudness, right ear</figcaption></figure>
+      <div class="sources">
+        <button class="quiet" data-sound="chords" aria-pressed="false">Chords</button>
+        <button class="quiet" data-sound="noise" aria-pressed="false">Noise</button>
+        <button class="quiet" data-sound="tone" aria-pressed="false">Tone</button>
+        <button data-open>Open a song</button>
       </div>
-      <p id="caption" aria-live="polite"></p>
+    </header>
+
+    <div class="view">
+      <canvas id="landscape" role="img" aria-label="A landscape of lines. Its ridges move between the left ear, in blue, and the right ear, in yellow."></canvas>
+      <span class="side left" id="side-left">Left ear</span>
+      <span class="side right" id="side-right">Right ear</span>
+      <span id="speed"></span>
+    </div>
+
+    <div class="welcome" id="welcome">
+      <h1>Add a binaural beat to any song</h1>
+      <p class="lead">Each ear hears the middle notes at a slightly different pitch. The beat appears only where the brain compares the two. Headphones are needed.</p>
+      <button class="primary large" data-open>Choose a song</button>
+      <p class="aside"><span class="with-mouse">or drop a file anywhere. </span>It never leaves this device.</p>
+      <p class="tryout"><span>No song at hand? Try</span>
+        <button data-sound="chords">Chords</button>
+        <button data-sound="noise">Noise</button>
+        <button data-sound="tone">Tone</button>
+      </p>
+    </div>
+
+    <div class="player" id="player" hidden>
+      <div class="traces">
+        <figure><canvas id="trace-left"></canvas><figcaption>Loudness, left</figcaption></figure>
+        <figure><canvas id="trace-match"></canvas><figcaption>Match of the two</figcaption></figure>
+        <figure><canvas id="trace-right"></canvas><figcaption>Loudness, right</figcaption></figure>
+      </div>
+
+      <div class="song">
+        <button id="play" class="primary" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="when-paused" d="M8 5v14l11-7z"/><path class="when-playing" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
+        <div class="title"><h2 id="title"></h2><p id="time"></p></div>
+        <div class="wave"><canvas id="wave"></canvas><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the song" autocomplete="off"></div>
+        <div class="saving">
+          <button id="save"><span id="save-label">Save as WAV</span></button>
+          <button id="cancel" class="quiet" hidden>Cancel</button>
+        </div>
+      </div>
+
       <div class="controls">
-        <button id="play" class="primary" aria-pressed="false">Play</button>
-        <label class="open"><input type="file" id="file" accept="audio/*"><span id="file-name">Open a song</span></label>
-        <label class="slider">
-          <span>Beat <output id="beat-value" for="beat">4.0 Hz</output></span>
-          <input id="beat" type="range" min="0" max="30" step="0.1" value="4" autocomplete="off">
-        </label>
+        <div class="beat">
+          <label for="beat">Beat</label>
+          <output for="beat"><span id="beat-value">4</span> Hz</output>
+          <div class="scale">
+            <input id="beat" type="range" min="0" max="30" step="0.5" value="4" autocomplete="off">
+            <div class="ticks" role="group" aria-label="Common values, in hertz"><button data-beat="0">0</button><button data-beat="5">5</button><button data-beat="10">10</button><button data-beat="15">15</button><button data-beat="20">20</button><button data-beat="25">25</button><button data-beat="30">30</button></div>
+          </div>
+        </div>
         <fieldset>
           <legend>Listen</legend>
-          <label><input type="radio" name="mode" value="ears" checked autocomplete="off"><span>Two ears</span></label>
-          <label><input type="radio" name="mode" value="mixed" autocomplete="off"><span>Mixed</span></label>
+          <label><input type="radio" name="mode" value="beat" checked autocomplete="off"><span>With beat</span></label>
           <label><input type="radio" name="mode" value="original" autocomplete="off"><span>Original</span></label>
+          <label><input type="radio" name="mode" value="speakers" autocomplete="off"><span>On speakers</span></label>
         </fieldset>
-        <fieldset>
-          <legend>Built-in sound</legend>
-          <label><input type="radio" name="sound" value="chords" checked autocomplete="off"><span>Chords</span></label>
-          <label><input type="radio" name="sound" value="noise" autocomplete="off"><span>Noise</span></label>
-          <label><input type="radio" name="sound" value="tone" autocomplete="off"><span>Tone</span></label>
-        </fieldset>
-        <label class="slider small">
-          <span>Volume</span>
-          <input id="volume" type="range" min="0" max="1" step="0.01" value="0.77" autocomplete="off">
-        </label>
-        <button id="save">Save WAV</button>
+        <label class="switch"><input type="checkbox" role="switch" id="shared" autocomplete="off"><span>Stronger beat<small>less stereo in the middle notes</small></span></label>
+        <label class="volume"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.01" autocomplete="off"></label>
       </div>
-      <p id="message" role="status"></p>
+      <p id="caption" aria-live="polite"></p>
+      <button id="advice" class="quiet" hidden>The two ears of this song differ a lot, which hides the beat. <b>Make it stronger</b></button>
     </div>
+    <p id="message" role="status"></p>
+    <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
+    <p class="keys"><kbd>Space</kbd> play <kbd>←</kbd> <kbd>→</kbd> skip 5 s <kbd>↑</kbd> <kbd>↓</kbd> beat <kbd>O</kbd> original</p>
   </section>
 
   <section class="text">
@@ -68,10 +113,11 @@
     <div class="columns">
       <p>The beat is a well-documented effect of hearing. It relies on fine timing that the ears lose just above <a href="https://doi.org/10.1121/1.4795778">1400 Hz</a>, so only sounds between 150 and 1500 Hz are shifted here.</p>
       <p>Whether it changes brain activity is not settled. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
-      <p>This is a tool for listening and learning, not a medical device. Files opened here stay on this device.</p>
+      <p>This is a tool for listening and learning, not a medical device. Songs opened here stay on this device.</p>
     </div>
   </section>
 </main>
+<div class="drop" aria-hidden="true"><p>Drop the song to open it</p></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
