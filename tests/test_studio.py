@@ -137,10 +137,15 @@ def open_song(page, song):
     expect(page.locator("#title")).to_have_text(song.stem.replace("_", " "))
 
 
-def wait_for_sound(page, seconds=1.5):
-    """Some browsers need a moment to open the sound card."""
+def hear(page, seconds):
+    """Let the sound play on. Some browsers need a moment to open the sound card first."""
+
+    def clock():
+        return page.evaluate("studio.picture.engine?.context.currentTime ?? 0")
+
+    start = clock()
     for _ in range(80):
-        if page.evaluate("studio.picture.engine?.context.currentTime ?? 0") > seconds:
+        if clock() > start + seconds:
             return
         page.wait_for_timeout(250)
     pytest.fail("the sound did not start")
@@ -221,7 +226,7 @@ def test_the_sound_reaches_both_ears(page, song, sound):
     else:
         page.locator("#welcome").get_by_role("button", name="Noise").click()
     expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
-    wait_for_sound(page)
+    hear(page, 1.5)
     likeness, levels = page.evaluate("""() => {
       const loudness = (ear) => Math.sqrt(ear.reduce((sum, x) => sum + x * x, 0) / ear.length);
       const { comparison, engine } = studio.picture;
@@ -280,7 +285,7 @@ def test_a_quiet_tone_moves_only_its_own_lines(page, song):
     open_song(page, song)
     page.click("[data-beat='5']")
     page.check("#method-tone")
-    wait_for_sound(page, 3)
+    hear(page, 2)
     steady, turning = page.evaluate("""() => {
       const { comparison } = studio.picture;
       const size = (part) => Array.from(part.re, (x, i) => Math.hypot(x, part.im[i]));
