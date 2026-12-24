@@ -4,7 +4,8 @@ version = "1.0.0"
 description = "Add a binaural beat to any recording, hear it live in the browser, and measure what each ear receives."
 authors = [{ name = "Jakub Chojnacki" }]
 readme = "README.md"
-license = "AGPL-3.0-only"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0",
