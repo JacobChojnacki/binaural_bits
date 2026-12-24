@@ -410,7 +410,7 @@ export class Engine {
   }
 
   /**
-   * In some browsers the sound moves on while it is being read. Channels from different moments
+   * The sound may move on while it is being read. Channels from different moments
    * cannot be compared, so in that case everything is read again.
    * @param {Listener[]} listeners
    */
