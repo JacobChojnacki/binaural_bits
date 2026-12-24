@@ -23,15 +23,16 @@ from threading import Thread
 from playwright.sync_api import sync_playwright
 
 WEB = Path(__file__).parents[1] / "src/binaural_bits/studio/web"
-FPS = 12
-SIZE = {"width": 800, "height": 500}
+FPS = 10
+SIZE = {"width": 800, "height": 530}
 BEAT = 2.0
 SCENES = (("beat", 5.0), ("speakers", 2.8))
 
 HIDE = """
   .stage { height: 100vh; min-height: 0; } .view { flex: 1 1 0; height: auto; min-height: 0; }
-  header, footer, .text, .song, .controls, #message, .keys { display: none !important; }
-  .player { padding-bottom: 14px; } .traces { gap: 24px; }
+  header, footer, .answers-to, .song, .controls, #message, #check-open { display: none !important; }
+  #more > :not(.traces) { display: none !important; } #more { margin: 0; border: 0; }
+  .now { justify-content: center; } .traces { gap: 24px; margin-top: 12px; }
   #caption { text-align: center; text-wrap: balance; }
 """
 
@@ -46,6 +47,7 @@ PREPARE = """async ([beat, scenes]) => {
   }
   studio.settings.beat = beat;
   studio.showPlayer();
+  document.getElementById("more").open = true;
 }"""
 
 DRAW = """([mode, now, elapsed]) => {
@@ -60,7 +62,7 @@ DRAW = """([mode, now, elapsed]) => {
 CARD_SIZE = {"width": 1200, "height": 630}
 CARD = """
   .stage { height: 100vh; min-height: 0; }
-  header, .text, footer, .aside, .tryout, .primary, .keys { display: none !important; }
+  header, .answers-to, footer, .aside, .choices { display: none !important; }
   .welcome { max-width: 640px; } .welcome h1 { font-size: 84px; } .lead { font-size: 26px; margin-bottom: 0; }
 """
 
@@ -101,9 +103,10 @@ def film(target: Path, photo: Path) -> None:
                 count += 1
         page = browser.new_page(viewport={"width": 1280, "height": 800}, bypass_csp=True)
         page.goto(f"{address}/?picture=3d")
-        page.locator("#welcome").get_by_role("button", name="Chords").click()
+        page.locator("#welcome").get_by_role("button", name="Hear an example").click()
         page.wait_for_timeout(7000)
         page.click("#play")
+        page.mouse.move(0, 0)
         page.wait_for_function("!studio.picture.running")
         page.evaluate(SHARPEN)
         page.screenshot(path=photo, type="jpeg", quality=88)
@@ -117,8 +120,8 @@ def film(target: Path, photo: Path) -> None:
         browser.close()
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-framerate", str(FPS), "-i", f"{folder}/%04d.png", "-vf",
-             "split[a][b];[a]palettegen=max_colors=80:stats_mode=full[p];"
-             "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
+             "scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=48:stats_mode=full[p];"
+             "[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
              str(target)],
             check=True,
         )  # fmt: skip

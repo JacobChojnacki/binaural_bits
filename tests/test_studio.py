@@ -138,6 +138,13 @@ def open_song(page, song):
     expect(page.locator("#title")).to_have_text(song.stem.replace("_", " "))
 
 
+def open_noise(page):
+    page.get_by_role("button", name="Hear an example").click()
+    page.click("#more summary")
+    page.get_by_role("button", name="Noise", exact=True).click()
+    expect(page.locator("#title")).to_have_text("Noise")
+
+
 def hear(page, seconds):
     """Let the sound play on. Some browsers need a moment to open the sound card first."""
 
@@ -209,7 +216,7 @@ def test_what_is_heard_is_what_is_saved(page, settings):
 def test_a_song_can_be_opened_played_and_saved(page, song):
     open_song(page, song)
     expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
-    page.click("[data-beat='10']")
+    page.locator("#beat").fill("10")
     with page.expect_download() as download:
         page.click("#save")
     assert name_of(download) == "my song - 10 Hz beat.wav"
@@ -225,7 +232,7 @@ def test_the_sound_reaches_both_ears(page, song, sound):
     if sound == "file":
         page.set_input_files("#file", song)
     else:
-        page.locator("#welcome").get_by_role("button", name="Noise").click()
+        open_noise(page)
     expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
     hear(page, 1.5)
     likeness, levels = page.evaluate("""() => {
@@ -246,7 +253,7 @@ def test_the_keyboard_controls_the_player(page, song):
     page.keyboard.press("ArrowRight")
     expect(page.locator("#time")).to_have_text(re.compile(r"^0:0[5-7] "))
     page.keyboard.press("ArrowUp")
-    expect(page.locator("#beat-value")).to_have_text("4.5")
+    expect(page.locator("#beat")).to_have_value("4.5")
     page.keyboard.press("o")
     expect(page.get_by_role("radio", name="Original")).to_be_checked()
 
@@ -254,7 +261,7 @@ def test_the_keyboard_controls_the_player(page, song):
 def test_shortcuts_work_while_a_control_has_the_focus(page, song):
     open_song(page, song)
     playing = page.locator("#play")
-    for control in ["#beat", "#mode-original", "[data-beat='10']"]:
+    for control in ["#beat", "#mode-original", "#more summary"]:
         page.locator(control).click(force=True)
         page.keyboard.press("Space")
         expect(playing).to_have_attribute("aria-label", "Play")
@@ -263,17 +270,19 @@ def test_shortcuts_work_while_a_control_has_the_focus(page, song):
     page.check("#mode-beat")
     page.keyboard.press("o")
     expect(page.locator("#mode-original")).to_be_checked()
+    page.locator("#beat").fill("10")
     page.locator("#beat").focus()
     page.keyboard.press("ArrowRight")  # belongs to the slider
-    expect(page.locator("#beat-value")).to_have_text("10.5")
+    expect(page.locator("#beat")).to_have_value("10.5")
 
 
 def test_saving_adds_the_chosen_beat_whatever_is_being_heard(page, song):
     open_song(page, song)
+    page.click("#more summary")
     page.check("#method-tone")
     page.locator("#tone-level").fill("-15")
     page.check("#mode-original")
-    expect(page.locator("#save")).to_have_text("Save with 4 Hz beat")
+    expect(page.locator("#save")).to_have_text("Save with beat")
     with page.expect_download() as download:
         page.click("#save")
     assert name_of(download) == "my song - 4 Hz beat as a quiet tone.wav"
@@ -286,9 +295,8 @@ def test_saving_adds_the_chosen_beat_whatever_is_being_heard(page, song):
 
 def test_a_quiet_tone_moves_only_its_own_lines(page):
     page.goto("/")
-    page.locator("#welcome").get_by_role("button", name="Noise").click()
-    expect(page.locator("#title")).to_have_text("Noise")
-    page.click("[data-beat='5']")
+    open_noise(page)
+    page.locator("#beat").fill("5")
     page.check("#method-tone")
     hear(page, 2)
     steady, turning = page.evaluate("""() => {
@@ -323,7 +331,7 @@ def test_the_headphone_check(page, song):
 def test_a_phone_on_its_side_shows_the_controls_at_once(page, song, width, height):
     page.set_viewport_size({"width": width, "height": height})
     open_song(page, song)
-    for control in ["#play", "#save", "#beat", "#mode-beat"]:
+    for control in ["#play", "#save", "#beat", "#mode-beat", "#check-open"]:
         expect(page.locator(control)).to_be_in_viewport(ratio=1)
     assert page.evaluate("document.documentElement.scrollWidth") == width
 
@@ -338,24 +346,38 @@ def test_the_page_describes_itself_to_screen_readers(page, song):
     for _ in range(4):
         page.keyboard.press("ArrowRight")
     expect(announcer).to_be_empty()  # not at every step
-    expect(announcer).to_contain_text("6 times a second")
+    expect(announcer).to_contain_text("6 pulses a second")
+
+
+def test_the_first_visit_shows_only_what_is_needed(page, song):
+    page.goto("/")
+    assert page.locator("#welcome button:visible").all_inner_texts() == ["Choose a song", "Hear an example"]
+    open_song(page, song)
+    for hidden in ["#method-tone", "#volume", "#trace-left"]:
+        expect(page.locator(hidden)).to_be_hidden()
+    page.click("#more summary")
+    page.check("#speakers")
+    expect(page.locator("#caption")).to_contain_text("one ear is enough")
+    page.uncheck("#speakers")
+    expect(page.locator("#caption")).to_contain_text("only when both ears listen")
 
 
 def test_impossible_settings_are_not_taken_from_storage(page, song):
     page.goto("/")
     page.evaluate('localStorage.setItem(\'binaural-bits\', \'{"beat": 999, "volume": 50, "shared": true}\')')
     open_song(page, song)
-    expect(page.locator("#beat-value")).to_have_text("4")
+    expect(page.locator("#beat")).to_have_value("4")
     assert page.evaluate("[studio.settings.volume, studio.settings.shared]") == [0.6, True]
 
 
 def test_settings_are_remembered(page, song):
     open_song(page, song)
-    page.click("[data-beat='15']")
+    page.locator("#beat").fill("15")
+    page.click("#more summary")
     page.click("#shared")
     page.reload()
     page.set_input_files("#file", song)
-    expect(page.locator("#beat-value")).to_have_text("15")
+    expect(page.locator("#beat")).to_have_value("15")
     expect(page.locator("#shared")).to_be_checked()
 
 
@@ -365,8 +387,8 @@ def test_a_broken_file_is_explained_and_the_page_stays_usable(page, tmp_path):
     page.goto("/")
     page.set_input_files("#file", broken)
     expect(page.locator("#message")).to_contain_text("notes could not be read as audio")
-    page.locator("#welcome").get_by_role("button", name="Noise").click()
-    expect(page.locator("#title")).to_have_text("Noise")
+    page.get_by_role("button", name="Hear an example").click()
+    expect(page.locator("#title")).to_have_text("Example")
 
 
 def test_saving_can_be_cancelled(page, song):
@@ -374,7 +396,7 @@ def test_saving_can_be_cancelled(page, song):
     page.route("**/worker.js", lambda route: None)  # never answers, so saving never ends
     page.click("#save")
     page.click("#cancel")
-    expect(page.locator("#save-label")).to_have_text("Save with 4 Hz beat")
+    expect(page.locator("#save-label")).to_have_text("Save with beat")
 
 
 def test_it_works_without_workers_and_without_a_graphics_card(page, song):

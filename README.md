@@ -38,12 +38,12 @@ uv run binaural studio
 The studio opens in the browser.
 
 1. Click **Choose a song**, or drop a file anywhere on the page. The file stays on the computer.
-2. Move the **Beat** slider while the song is playing. **Original** switches the effect off for comparison, and **In a quiet tone** changes to the second method.
-3. Click **Save** to keep the result as a WAV file, at the sample rate of the song.
+2. Move the slider between **Slower** and **Faster** while the song is playing. **Original** switches the beat off for comparison.
+3. Click **Save with beat** to keep the result as a WAV file, at the sample rate of the song.
 
-Three built-in sounds are there for a first try without a file. **Check the headphones** finds out in a minute whether both sides are connected and on the right ears. The landscape can be turned with the mouse, and the space bar and the arrow keys control the player.
+**Hear an example** works without a file. **More settings** holds the rest: the second method, a stronger beat, the sound as on loudspeakers and other built-in sounds. **Check the headphones** finds out in a minute whether both sides are connected and on the right ears. The landscape can be turned with the mouse, and the space bar and the arrow keys control the player.
 
-![The player: the landscape on top, then the outline of the song, the beat slider and a button for saving.](docs/player.jpg)
+![The player: the landscape on top, then the outline of the song, the slider for the beat and a button for saving.](docs/player.jpg)
 
 Songs can also be processed from the command line:
 

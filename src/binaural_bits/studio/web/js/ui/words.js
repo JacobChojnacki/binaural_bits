@@ -10,27 +10,29 @@ export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.flo
 
 const FAST = 15; // hertz, from which low notes are clearly out of tune between the ears
 
-/**
- * What is heard at the moment.
- * @param {import("../settings.js").Settings & {mode: string}} settings
- */
-export function caption({ mode, method, beat }) {
-  if (mode === "original") return "The song as it was, without any change.";
-  if (beat === 0) return "The beat is set to zero, so both ears hear the same pitch.";
-  const half = short(beat / 2);
-  if (mode === "speakers") {
-    return "Both ears get left and right added together, as from loudspeakers. The pulse is now in the sound itself.";
-  }
-  if (method === "tone") {
-    return `The song is unchanged. Under it lies a quiet tone: ${short(TONE_HZ - beat / 2)} Hz on the left and ${short(TONE_HZ + beat / 2)} Hz on the right. The beat is the difference: ${short(beat)} times a second.`;
-  }
-  const advice = beat < FAST ? "" : " This fast, low notes sound out of tune. A quiet tone avoids that.";
-  return `The middle notes are ${half} Hz lower on the left and ${half} Hz higher on the right. The beat is the difference: ${short(beat)} times a second.${advice}`;
+/** What is heard, in one short sentence. */
+export function caption({ mode, beat }) {
+  if (mode === "original") return "The song as it was, without the beat.";
+  const often = `${short(beat)} ${beat === 1 ? "pulse" : "pulses"} a second.`;
+  if (mode === "speakers") return `${often} Now they are in the sound itself, so one ear is enough.`;
+  return `${often} They form only when both ears listen.`;
 }
 
-export const saveLabel = ({ beat }) => (beat === 0 ? "Save without a beat" : `Save with ${short(beat)} Hz beat`);
+/**
+ * The same with numbers, for those who want to know.
+ * @param {import("../settings.js").Settings & {mode: string}} settings
+ */
+export function exactly({ mode, method, beat }) {
+  if (mode === "original") return "Nothing is changed at the moment.";
+  if (mode === "speakers") return "Left and right are added together, as in the air between loudspeakers and ears.";
+  const half = short(beat / 2);
+  if (method === "tone") {
+    return `The song is unchanged. Under it lies a quiet tone of ${short(TONE_HZ - beat / 2)} Hz on the left and ${short(TONE_HZ + beat / 2)} Hz on the right.`;
+  }
+  const advice = beat < FAST ? "" : " This fast, low notes sound out of tune. A quiet tone avoids that.";
+  return `The middle notes are ${half} Hz lower on the left and ${half} Hz higher on the right, which makes a beat of ${short(beat)} Hz.${advice}`;
+}
 
 export function fileName(title, { beat, method }) {
-  if (beat === 0) return `${title} - no beat.wav`;
   return `${title} - ${short(beat)} Hz beat${method === "tone" ? " as a quiet tone" : ""}.wav`;
 }

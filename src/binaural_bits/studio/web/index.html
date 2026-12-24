@@ -49,12 +49,7 @@
   <section class="stage">
     <header>
       <p class="name">Binaural Bits</p>
-      <div class="sources">
-        <button class="quiet" data-sound="chords" aria-pressed="false">Chords</button>
-        <button class="quiet" data-sound="noise" aria-pressed="false">Noise</button>
-        <button class="quiet" data-sound="tone" aria-pressed="false">Tone</button>
-        <button data-open>Open a song</button>
-      </div>
+      <button class="another" data-open>Open a song</button>
     </header>
 
     <div class="view">
@@ -66,91 +61,103 @@
 
     <div class="welcome" id="welcome">
       <h1>Add a binaural beat to any song</h1>
-      <p class="lead">Each ear hears the middle notes at a slightly different pitch. The beat appears only where the brain compares the two. Headphones are needed.</p>
-      <button class="primary large" data-open>Choose a song</button>
-      <p class="aside"><span class="with-mouse">or drop a file anywhere. </span>It never leaves this device.</p>
-      <p class="tryout"><span>No song at hand? Try</span>
-        <button data-sound="chords">Chords</button>
-        <button data-sound="noise">Noise</button>
-        <button data-sound="tone">Tone</button>
-      </p>
+      <p class="lead">A binaural beat is a soft pulse that you hear only with both ears together. Some people play it to relax or focus, although it is not proven to help.</p>
+      <div class="choices">
+        <button class="primary large" data-open>Choose a song</button>
+        <button class="large" data-sound="chords">Hear an example</button>
+      </div>
+      <p class="aside">Put on headphones first. The song never leaves this device.</p>
     </div>
 
     <div class="player" id="player" hidden>
-      <div class="traces">
-        <figure><canvas id="trace-left"></canvas><figcaption id="name-left">Loudness, left</figcaption></figure>
-        <figure><canvas id="trace-match"></canvas><figcaption>Match of the two</figcaption></figure>
-        <figure><canvas id="trace-right"></canvas><figcaption id="name-right">Loudness, right</figcaption></figure>
-      </div>
-
       <div class="song">
         <button id="play" class="primary" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="when-paused" d="M8 5v14l11-7z"/><path class="when-playing" d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button>
         <div class="title"><h1 id="title"></h1><p id="time"></p></div>
         <div class="wave"><canvas id="wave"></canvas><input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Position in the song" autocomplete="off"></div>
-        <div class="saving">
-          <button id="save"><span id="save-label">Save with 4 Hz beat</span></button>
-          <button id="cancel" class="quiet" hidden>Cancel</button>
-        </div>
       </div>
 
       <div class="controls">
-        <div class="beat">
-          <label for="beat">Beat</label>
-          <output for="beat"><span id="beat-value">4</span> Hz</output>
-          <div class="scale">
-            <input id="beat" type="range" min="0" max="30" step="0.5" value="4" autocomplete="off">
-            <div class="ticks" role="group" aria-label="Common values, in hertz"><button data-beat="0">0</button><button data-beat="5">5</button><button data-beat="10">10</button><button data-beat="15">15</button><button data-beat="20">20</button><button data-beat="25">25</button><button data-beat="30">30</button></div>
-          </div>
-        </div>
         <fieldset>
           <legend>Listen</legend>
           <label><input type="radio" name="mode" id="mode-beat" value="beat" checked autocomplete="off"><span>With beat</span></label>
           <label><input type="radio" name="mode" id="mode-original" value="original" autocomplete="off"><span>Original</span></label>
-          <label><input type="radio" name="mode" id="mode-speakers" value="speakers" autocomplete="off"><span>On speakers</span></label>
         </fieldset>
-        <label class="volume"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.01" autocomplete="off"></label>
-        <div class="method">
+        <div class="beat">
+          <label for="beat">Slower</label>
+          <input id="beat" type="range" min="1" max="30" step="0.5" value="4" aria-label="Speed of the beat" autocomplete="off">
+          <span aria-hidden="true">Faster</span>
+        </div>
+        <div class="saving">
+          <button id="save"><span id="save-label">Save with beat</span></button>
+          <button id="cancel" class="quiet" hidden>Cancel</button>
+        </div>
+      </div>
+      <div class="now">
+        <p id="caption"></p>
+        <button id="check-open" class="link">Check the headphones</button>
+      </div>
+      <p id="announcer" class="unseen" role="status"></p>
+      <button id="advice" class="link" hidden>The beat is weak in this song. <b>Make it stronger</b></button>
+
+      <details id="more">
+        <summary>More settings</summary>
+        <p id="exactly"></p>
+        <div class="options">
           <fieldset>
             <legend>Where the beat comes from</legend>
             <label><input type="radio" name="method" id="method-shift" value="shift" checked autocomplete="off"><span>Beat in the music</span></label>
             <label><input type="radio" name="method" id="method-tone" value="tone" autocomplete="off"><span>In a quiet tone</span></label>
           </fieldset>
           <label class="switch" id="for-shift"><input type="checkbox" role="switch" id="shared" autocomplete="off"><span>Stronger beat<small>less stereo in the middle notes</small></span></label>
-          <label class="loudness" id="for-tone" hidden><span>Loudness of the tone</span><input id="tone-level" type="range" min="-50" max="-15" step="1" autocomplete="off"></label>
-          <button id="check-open" class="quiet">Check the headphones</button>
+          <label class="slider" id="for-tone" hidden><span>Loudness of the tone</span><input id="tone-level" type="range" min="-50" max="-15" step="1" autocomplete="off"></label>
+          <label class="switch"><input type="checkbox" role="switch" id="speakers" autocomplete="off"><span>As on loudspeakers<small>both ears get the same mix</small></span></label>
+          <label class="slider"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.01" autocomplete="off"></label>
         </div>
-      </div>
-      <p id="caption"></p>
-      <p id="announcer" class="unseen" role="status"></p>
-      <button id="advice" class="quiet" hidden>The two ears of this song differ a lot, which hides the beat. <b>Make it stronger</b></button>
+        <div class="traces">
+          <figure><canvas id="trace-left"></canvas><figcaption id="name-left">Loudness, left</figcaption></figure>
+          <figure><canvas id="trace-match"></canvas><figcaption>Match of the two</figcaption></figure>
+          <figure><canvas id="trace-right"></canvas><figcaption id="name-right">Loudness, right</figcaption></figure>
+        </div>
+        <div class="sounds">
+          <span>Other sounds</span>
+          <button data-sound="chords" aria-pressed="false">Chords</button>
+          <button data-sound="noise" aria-pressed="false">Noise</button>
+          <button data-sound="tone" aria-pressed="false">Tone</button>
+          <p class="keys"><kbd>Space</kbd> play <kbd>←</kbd> <kbd>→</kbd> skip 5 s <kbd>↑</kbd> <kbd>↓</kbd> speed <kbd>O</kbd> original</p>
+        </div>
+      </details>
     </div>
     <p id="message" role="status"></p>
     <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
-    <p class="keys"><kbd>Space</kbd> play <kbd>←</kbd> <kbd>→</kbd> skip 5 s <kbd>↑</kbd> <kbd>↓</kbd> beat <kbd>O</kbd> original</p>
   </section>
 
-  <section class="text">
-    <h2>How to read the picture</h2>
-    <div class="columns">
+  <section class="answers-to">
+    <details>
+      <summary><h2>How does it work?</h2><span>Each ear hears a slightly different pitch. The brain turns the difference into a pulse.</span></summary>
+      <p>If the left ear hears a tone of 398 Hz and the right ear one of 402 Hz, neither tone pulses. Together they seem to, four times a second. That is why headphones are needed.</p>
+      <p>In a song, the notes between 150 and 1500 Hz are moved slightly down on the left and up on the right. Above about <a href="https://doi.org/10.1121/1.4795778">1400 Hz</a> the ears lose the fine timing that the beat relies on. Under <b>More settings</b>, the beat can also be put into a quiet tone, and the song stays as it is.</p>
+    </details>
+    <details>
+      <summary><h2>Does it help to relax or focus?</h2><span>That is not proven. Studies disagree.</span></summary>
+      <p>In <a href="https://doi.org/10.1371/journal.pone.0335580">two experiments from 2026</a>, people rated themselves calmer and more focused with a 6 Hz beat, but the author could not rule out expectation. In a <a href="https://doi.org/10.1038/s41598-023-38313-4">study of 1000 people at home</a> from 2023, binaural beats lowered the score in a reasoning test, whatever the listeners had been told.</p>
+      <p>Whether the beat changes brain activity is not settled either. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
+      <p>Studies usually play separate tones, not music that has been shifted, so their results may not apply to a song changed here. The quiet tone is closer to what they tested.</p>
+    </details>
+    <details>
+      <summary><h2>What does the picture show?</h2><span>Where the two ears match. The hills move from side to side with the beat.</span></summary>
       <p>Every line is one pitch: low notes in front, high notes at the back. The position on a line is the time difference between the ears, two thousandths of a second at most. The height shows how well the two ears match at that difference.</p>
-      <p>A sound that reaches both ears at once stands in the middle. If one ear is slightly higher in pitch, the match moves steadily to one side, starts again, and repeats. That repetition is the binaural beat. With a quiet tone, the song stays in the middle, and only the lines around 250 Hz move.</p>
-      <p>The picture is calculated from the sound that is playing. It is a simplified version of a model proposed by <a href="https://doi.org/10.1037/h0061495">Jeffress in 1948</a>. Fast beats are shown in slow motion, because fast flicker can be harmful to people with photosensitive epilepsy.</p>
-    </div>
-  </section>
-
-  <section class="text">
-    <h2>What is known about the effects</h2>
-    <div class="columns">
-      <p>The beat is a well-documented effect of hearing. It relies on fine timing that the ears lose just above <a href="https://doi.org/10.1121/1.4795778">1400 Hz</a>, so only sounds between 150 and 1500 Hz are shifted here.</p>
-      <p>Whether it changes brain activity is not settled. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
-      <p>Studies of what listeners feel or achieve disagree. In <a href="https://doi.org/10.1371/journal.pone.0335580">two experiments from 2026</a>, people rated themselves calmer and more focused with a 6 Hz beat, but the author could not rule out expectation. In a <a href="https://doi.org/10.1038/s41598-023-38313-4">study of 1000 people at home</a> from 2023, binaural beats lowered the score in a reasoning test, whatever the listeners had been told.</p>
-      <p>Studies usually play separate tones, not music that has been shifted, so their results may not apply to a song changed here. The quiet tone under the song is closer to what they tested.</p>
-      <p>This is a tool for listening and learning, not a medical device. Start at a low volume, and do not listen while driving.</p>
-    </div>
+      <p>A sound that reaches both ears at once stands in the middle. If one ear is slightly higher in pitch, the match moves steadily to one side, starts again, and repeats. With a quiet tone, the song stays in the middle, and only the lines around 250 Hz move.</p>
+      <p>The picture is calculated from the sound that is playing. It is a simplified version of a model proposed by <a href="https://doi.org/10.1037/h0061495">Jeffress in 1948</a>.</p>
+    </details>
+    <details>
+      <summary><h2>Is it safe?</h2><span>Start quietly, and do not listen while driving. With epilepsy, ask a doctor first.</span></summary>
+      <p>Fast flicker can be harmful to people with photosensitive epilepsy, so the picture never moves faster than about once a second. Fast beats are shown in slow motion.</p>
+      <p>This is a tool for listening and learning, not a medical device.</p>
+    </details>
   </section>
 </main>
 <footer>
-  <p>Songs opened here stay on this device. Nothing is uploaded, and there are no cookies and no tracking.</p>
+  <p>Nothing is uploaded. No cookies, no tracking.</p>
   <p><a href="https://github.com/JacobChojnacki/binaural_bits">Source code on GitHub</a></p>
 </footer>
 <dialog id="check" aria-labelledby="check-title">

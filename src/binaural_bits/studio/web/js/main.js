@@ -8,13 +8,13 @@ import { useShortcuts } from "./ui/keyboard.js";
 import { showOnMediaKeys, showState, useMediaKeys } from "./ui/media.js";
 import { $, announce, listen, report } from "./ui/page.js";
 import { download, Saving } from "./ui/saving.js";
-import { caption, clock, short } from "./ui/words.js";
+import { caption, clock, exactly, short } from "./ui/words.js";
 import { Picture } from "./view/picture.js";
 import { drawWaveform } from "./view/traces.js";
 
 const SKIP = 5; // seconds
 const PEAKS = 1200;
-const SOUNDS = { chords: "Chords", noise: "Noise", tone: "Tone" };
+const SOUNDS = { chords: "Example", noise: "Noise", tone: "Tone" };
 
 /** @type {import("./settings.js").Settings & {mode: "beat" | "original" | "speakers"}} */
 const settings = { ...recall(), mode: "beat" };
@@ -63,22 +63,23 @@ function describe() {
   $("play").dataset.playing = playing;
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
   $("beat").value = beat;
-  $("beat").style.setProperty("--done", beat / SETTINGS.beat.to);
-  $("beat").setAttribute("aria-valuetext", `${short(beat)} hertz`);
-  $("beat-value").textContent = short(beat);
+  const { from, to } = SETTINGS.beat;
+  $("beat").style.setProperty("--done", (beat - from) / (to - from));
+  $("beat").setAttribute("aria-valuetext", `${short(beat)} pulses a second`);
   $("tone-level").value = toneLevel;
   $("tone-level").setAttribute("aria-valuetext", `${toneLevel} decibels`);
   $("shared").checked = shared;
   $("volume").value = Math.sqrt(volume);
-  for (const name of ["mode", "method"]) $(`${name}-${settings[name]}`).checked = true;
+  $(mode === "original" ? "mode-original" : "mode-beat").checked = true;
+  $(`method-${method}`).checked = true;
+  $("speakers").checked = mode === "speakers";
   $("for-shift").hidden = addsTone;
   $("for-tone").hidden = !addsTone;
   $("name-left").textContent = `${traced}, left`;
   $("name-right").textContent = `${traced}, right`;
   $("caption").textContent = caption(settings);
-  const slower = mode === "beat" ? beat / picture.speed : 1;
-  $("speed").textContent = slower > 1.05 ? `Shown ${short(slower)} times slower` : "";
-  saving.describe(settings);
+  $("exactly").textContent = exactly(settings);
+  $("speed").textContent = mode === "beat" && beat > picture.speed ? "Picture slowed down" : "";
   showState(playing);
 }
 
@@ -263,7 +264,7 @@ function change(update) {
   }
   remember(settings);
   describe();
-  if (!("volume" in update)) announce(caption(settings));
+  if (!("volume" in update)) announce("method" in update ? exactly(settings) : caption(settings));
   picture.wake();
 }
 
@@ -277,7 +278,7 @@ let unlike = 0;
 function advise() {
   const { beat, method, mode, shared } = settings;
   const helps = method === "shift" && !shared;
-  if (engine.playing && mode === "beat" && helps && beat > 0 && beat <= 10) {
+  if (engine.playing && mode === "beat" && helps && beat <= 10) {
     unlike = picture.comparison.likeness < 0.6 ? unlike + 1 : 0;
   }
   $("advice").hidden = !(unlike > 12 && helps);
@@ -288,7 +289,7 @@ const pictured = preparePicture();
 // ---- Wiring ------------------------------------------------------------------------------
 
 /** @type {NodeListOf<HTMLElement>} */
-const listenButtons = document.querySelectorAll("[data-sound]");
+const listenButtons = document.querySelectorAll(".sounds [data-sound]");
 
 listen("[data-open]", "click", () => $("file").click());
 listen("[data-sound]", "click", ({ dataset }) => openSound(dataset.sound));
@@ -301,11 +302,12 @@ listen("#seek", "input", ({ value }) => seek(Number(value)));
 listen("#save", "click", save);
 listen("#cancel", "click", () => saving.cancel());
 listen("#beat", "input", ({ value }) => change({ beat: Number(value) }));
-listen("[data-beat]", "click", ({ dataset }) => change({ beat: Number(dataset.beat) }));
 listen("#volume", "input", ({ value }) => change({ volume: Number(value) ** 2 }));
 listen("#tone-level", "input", ({ value }) => change({ toneLevel: Number(value) }));
 listen("#shared", "change", ({ checked }) => change({ shared: checked }));
 listen("#advice", "click", () => change({ shared: true }));
+listen("#speakers", "change", ({ checked }) => change({ mode: checked ? "speakers" : "beat" }));
+listen("#more", "toggle", () => picture?.wake());
 listen("[name=mode]", "change", ({ value }) => change({ mode: value }));
 listen("[name=method]", "change", ({ value }) => change({ method: value }));
 

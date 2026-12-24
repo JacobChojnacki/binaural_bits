@@ -147,7 +147,7 @@ export class Picture {
   paint() {
     this.landscape.draw(this.comparison, this);
     if (this.landscape.camera) this.placeLabels();
-    if (this.engine) this.paintTraces();
+    if (this.engine && this.parts.traceLeft.clientWidth) this.paintTraces(); // they can be folded away
   }
 
   placeLabels() {

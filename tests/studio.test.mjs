@@ -8,7 +8,7 @@ import { sampleRateOf } from "../src/binaural_bits/studio/web/js/audio/rate.js";
 import { encodeWav, renderInPlace } from "../src/binaural_bits/studio/web/js/audio/render.js";
 import { peaks, titleOf } from "../src/binaural_bits/studio/web/js/audio/song.js";
 import { checked } from "../src/binaural_bits/studio/web/js/settings.js";
-import { caption, clock, fileName } from "../src/binaural_bits/studio/web/js/ui/words.js";
+import { caption, clock, exactly, fileName } from "../src/binaural_bits/studio/web/js/ui/words.js";
 
 const RATE = 48000;
 
@@ -258,13 +258,14 @@ test("the hidden tone is a narrow band turned upside down in the right ear", () 
   assert.deepEqual(same, copy);
 });
 
-test("the caption tells what is heard", () => {
+test("one short sentence tells what is heard, and a longer one tells the numbers", () => {
   const settings = { ...checked(null), mode: "beat" };
-  assert.match(caption(settings), /2 Hz lower on the left .* 4 times a second\.$/);
-  assert.match(caption({ ...settings, beat: 20 }), /out of tune/);
-  assert.match(caption({ ...settings, method: "tone", beat: 5 }), /247\.5 Hz on the left and 252\.5 Hz on the right/);
-  assert.match(caption({ ...settings, beat: 0 }), /set to zero/);
-  assert.match(caption({ ...settings, mode: "original" }), /without any change/);
+  assert.match(caption(settings), /^4 pulses a second\. .* both ears/);
+  assert.match(caption({ ...settings, beat: 1 }), /^1 pulse a second/);
+  assert.match(caption({ ...settings, mode: "original" }), /without the beat/);
+  assert.match(exactly(settings), /2 Hz lower on the left .* beat of 4 Hz\.$/);
+  assert.match(exactly({ ...settings, beat: 20 }), /out of tune/);
+  assert.match(exactly({ ...settings, method: "tone", beat: 5 }), /247\.5 Hz on the left and 252\.5 Hz on the right/);
   assert.equal(clock(75), "1:15");
   assert.equal(fileName("Song", { beat: 4.5, method: "shift" }), "Song - 4.5 Hz beat.wav");
 });

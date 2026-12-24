@@ -4,7 +4,7 @@ const KEY = "binaural-bits";
 
 /** The first value of every setting, and what else it may be: a range or a list. */
 export const SETTINGS = {
-  beat: { first: 4, from: 0, to: 30 },
+  beat: { first: 4, from: 1, to: 30 },
   method: { first: "shift", oneOf: ["shift", "tone"] },
   shared: { first: false, oneOf: [false, true] },
   toneLevel: { first: -30, from: -50, to: -15 },

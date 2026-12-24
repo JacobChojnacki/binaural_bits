@@ -2,8 +2,9 @@
 
 import { runJob } from "../audio/jobs.js";
 import { $, report } from "./page.js";
-import { fileName, saveLabel } from "./words.js";
+import { fileName } from "./words.js";
 
+const IDLE = "Save with beat"; // also while the original is being heard
 const LONGEST = 20 * 60; // seconds; the whole song has to fit into memory
 
 /**
@@ -25,11 +26,6 @@ export class Saving {
 
   cancel() {
     this.job?.abort();
-  }
-
-  /** The button says what will be in the file, whatever is being listened to. */
-  describe(settings) {
-    if (!this.job) $("save-label").textContent = saveLabel(settings);
   }
 
   /**
@@ -70,7 +66,7 @@ export class Saving {
       $("save").disabled = false;
       $("save").style.removeProperty("--done");
       $("cancel").hidden = true;
-      this.describe(settings); // they may have changed meanwhile
+      $("save-label").textContent = IDLE;
     }
   }
 }
