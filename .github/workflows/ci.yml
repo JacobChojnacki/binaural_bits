@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,15 +12,32 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: uv sync --locked --group film
+      - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run playwright install --with-deps chromium
       - run: uv run pytest
-      - run: node --test tests/studio.test.mjs
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --locked --group film
+      - run: uv run playwright install --with-deps ${{ matrix.browser }}
+      - run: uv run pytest tests/test_studio.py
+        env:
+          BROWSER: ${{ matrix.browser }}
