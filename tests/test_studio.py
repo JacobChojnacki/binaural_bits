@@ -228,7 +228,7 @@ def test_the_sound_reaches_both_ears(page, song, sound):
       return [comparison.likeness, engine.read().heard.map(loudness)];
     }""")
     assert min(levels) > 0.05
-    assert likeness > 0.8
+    assert likeness > 0.95
 
 
 def test_the_keyboard_controls_the_player(page, song):

@@ -279,11 +279,17 @@ class Listener {
     });
     /** @type {[Float32Array<ArrayBuffer>, Float32Array<ArrayBuffer>]} */
     this.samples = [new Float32Array(MEMORY), new Float32Array(MEMORY)];
+    this.probe = new Float32Array(16);
   }
 
   read() {
     this.analysers.forEach((node, ear) => node.getFloatTimeDomainData(this.samples[ear]));
-    return this.samples;
+  }
+
+  /** Has new sound arrived since `read`? Compares the first few samples. */
+  get isOutdated() {
+    this.analysers[0].getFloatTimeDomainData(this.probe);
+    return this.probe.some((x, i) => x !== this.samples[0][i]);
   }
 }
 
@@ -391,13 +397,27 @@ export class Engine {
    */
   read() {
     const { mode, method } = this.settings;
-    const heard = this.heard.read();
-    if (method !== "tone" || mode === "original") return { heard };
-    const added = this.added.read();
+    const withTone = method === "tone" && mode !== "original";
+    this.readTogether(withTone ? [this.heard, this.added] : [this.heard]);
+    const heard = this.heard.samples;
+    const added = this.added.samples;
+    if (!withTone) return { heard };
     if (mode === "speakers") {
       const [left, right] = added;
       for (let i = 0; i < left.length; i++) left[i] = right[i] = (left[i] + right[i]) / 2;
     }
     return { heard, added };
+  }
+
+  /**
+   * In some browsers the sound moves on while it is being read. Channels from different moments
+   * cannot be compared, so in that case everything is read again.
+   * @param {Listener[]} listeners
+   */
+  readTogether(listeners) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      for (const listener of listeners) listener.read();
+      if (!listeners[0].isOutdated) return;
+    }
   }
 }
