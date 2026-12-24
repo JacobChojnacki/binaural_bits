@@ -26,11 +26,13 @@ uv run binaural studio
 
 The studio opens in the browser.
 
-1. Click **Open a song**, or drop a file onto the page. The file stays on the computer.
+1. Click **Choose a song**, or drop a file anywhere on the page. The file stays on the computer.
 2. Move the **Beat** slider while the song is playing. **Original** switches the effect off for comparison.
-3. Click **Save WAV** to keep the result.
+3. Click **Save as WAV** to keep the result.
 
-Three built-in sounds are there for a first try without a file.
+Three built-in sounds are there for a first try without a file. The landscape can be turned with the mouse, and the space bar and the arrow keys control the player.
+
+![The player: the landscape on top, then the outline of the song, the beat slider and a button for saving.](docs/player.jpg)
 
 Songs can also be processed from the command line:
 
@@ -41,7 +43,7 @@ uv run binaural render pad -o pad.wav --beat 4                   # a built-in so
 uv run binaural measure pad.wav                                  # what is in the result
 ```
 
-WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
+WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`, called **Stronger beat** in the studio. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
 
 <details>
 <summary><b>Use from Python</b></summary>
@@ -74,7 +76,7 @@ print(reading.beat_hz, reading.strength)
 
 **Long files.** The filters run as overlap-save convolution and carry their state from block to block. A test checks that the result is the same for any block size.
 
-**In the browser.** The studio builds the same shifter from standard Web Audio nodes: three convolvers, two oscillators a quarter cycle apart, and gains. A test renders sound in Chromium and compares it with the Python version sample by sample.
+**In the browser.** The studio builds the same shifter from standard Web Audio nodes: convolvers, two oscillators a quarter cycle apart, and gains. They run on the audio thread of the browser. A song is streamed while it plays, so it starts without being read as a whole. Saving happens in a background worker with its own overlap-save renderer, and the landscape is drawn on the graphics card with WebGL 2; without one, a simpler drawing takes its place. The page has no dependencies and no build step. Tests in Chromium compare the live sound, the saved file and the Python version sample by sample.
 
 **Known limits.** Sounds in the 60 Hz wide edges of the band are only partly shifted, so they pulse slightly in each ear. Sounds panned to one side have no partner in the other ear and do not beat; `--carrier shared` gives both ears the same signal inside the band, at the cost of a narrower stereo image.
 </details>
@@ -134,13 +136,13 @@ src/binaural_bits/
   synth.py       built-in sounds, generated from scratch
   studio/        the browser studio and its local server
   figures/       the still pictures on this page
-scripts/film.py  films the studio for the animation above
+scripts/film.py  makes the animation and the picture of the player
 tests/           Python and JavaScript tests
 ```
 
 ```bash
 uv run pytest                      # Python tests
-node --test tests/dsp.test.mjs     # JavaScript tests
+node --test tests/studio.test.mjs  # JavaScript tests
 uv run binaural figures            # redraw the pictures
 ```
 
