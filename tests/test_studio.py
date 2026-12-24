@@ -414,6 +414,19 @@ def test_it_works_without_workers_and_without_a_graphics_card(page, song):
     assert measure(audio.T, rate).beat_hz == pytest.approx(4, abs=0.02)
 
 
+def test_the_traces_move_while_the_landscape_is_out_of_sight(page, song):
+    page.set_viewport_size({"width": 390, "height": 500})
+    open_song(page, song)
+    page.click("#more summary")
+    page.locator("#trace-match").evaluate("(trace) => trace.scrollIntoView()")
+    expect(page.locator("#landscape")).not_to_be_in_viewport()
+    page.wait_for_timeout(300)
+    assert page.evaluate("studio.picture.running")
+    page.locator("footer").evaluate("(footer) => footer.scrollIntoView()")
+    page.wait_for_timeout(300)
+    assert not page.evaluate("studio.picture.running")
+
+
 def test_a_paused_page_stops_drawing(page, song):
     open_song(page, song)
     page.keyboard.press("Space")

@@ -45,10 +45,16 @@ export class Picture {
     this.forget();
     this.draw = this.draw.bind(this);
 
-    new IntersectionObserver(([entry]) => {
-      this.visible = entry.isIntersecting;
+    // On a phone, the traces can be on the screen while the landscape is not.
+    /** @type {Set<Element>} */
+    const seen = new Set([parts.landscape]);
+    const observer = new IntersectionObserver((entries) => {
+      for (const { isIntersecting, target } of entries) seen[isIntersecting ? "add" : "delete"](target);
+      this.visible = seen.size > 0;
       this.wake();
-    }).observe(parts.landscape);
+    });
+    observer.observe(parts.landscape);
+    observer.observe(parts.traceMatch);
     new ResizeObserver(() => this.wake()).observe(parts.landscape);
     this.calm.addEventListener("change", () => this.wake());
     this.followPointer();
