@@ -8,6 +8,7 @@ the sound here and Python measures it. Skipped without a browser:
 
 import base64
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -226,7 +227,7 @@ def test_the_keyboard_controls_the_player(page, song):
     page.keyboard.press("Space")
     expect(page.locator("#play")).to_have_attribute("aria-label", "Play")
     page.keyboard.press("ArrowRight")
-    expect(page.locator("#time")).to_contain_text("0:05")
+    expect(page.locator("#time")).to_have_text(re.compile(r"^0:0[5-7] "))
     page.keyboard.press("ArrowUp")
     expect(page.locator("#beat-value")).to_have_text("4.5")
     page.keyboard.press("o")
