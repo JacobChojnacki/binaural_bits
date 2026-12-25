@@ -225,7 +225,9 @@ def test_what_is_heard_is_what_is_saved(page, settings):
         assert live.beat_hz == pytest.approx(file.beat_hz, abs=0.02)
         assert live.strength == pytest.approx(file.strength, abs=0.02)
     else:
-        assert live[:, middle] == pytest.approx(file[:, middle], abs=3e-3)
+        # The oscillators of a browser are not exact, and the gain enlarges their error too.
+        allowed = 3e-3 * settings.get("sharedGain", 1)
+        assert live[:, middle] == pytest.approx(file[:, middle], abs=allowed)
 
 
 # ---- Page ----
@@ -365,7 +367,7 @@ def test_a_phone_shows_that_the_song_was_saved(page, song, width, height):
         page.click("#save")
     message = page.locator("#message")
     expect(message).to_contain_text("Saved as")
-    expect(message).to_be_in_viewport(ratio=1)
+    expect(message).to_be_in_viewport(ratio=0.95)  # its edge can fall between two pixels
     page.click("#shared")  # nor after
 
 
