@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Self
 
 import numpy as np
 import soundfile as sf
@@ -14,6 +15,7 @@ from binaural_bits.beats import BeatPath
 from binaural_bits.dsp.kernels import Band
 from binaural_bits.dsp.stages import BandShifter, Chain, Fade, Pulse, QuietTone, Stage, ToneAdder
 from binaural_bits.errors import AudioError
+from binaural_bits.survey import Survey
 from binaural_bits.types import Carrier, Decibels, SampleRate, Seconds, Split, Stereo
 
 CEILING = 0.98
@@ -35,10 +37,29 @@ class RenderConfig:
     tone: QuietTone | None = None
     """When set, the beat comes from this tone, and the recording itself is not shifted."""
 
+    shared_gain: float | None = None
+    """For a shared carrier. Without one, the band stays as loud as it was in stereo."""
+
+    def fitted(self, source: AudioSource) -> Self:
+        """Fill in what depends on the recording. Reads it once, and only if that is needed."""
+        tone = self.tone
+        if tone is not None and tone.level is None:
+            pitch = tone.frequency
+            return replace(
+                self, tone=tone.beside(Survey.of(source, pitch, self.band.low, self.band.high).level)
+            )
+        if tone is None and self.carrier is Carrier.SHARED and self.shared_gain is None:
+            self.band.check(source.sample_rate)
+            survey = Survey.of(source, QuietTone().frequency, self.band.low, self.band.high)
+            return replace(self, shared_gain=survey.shared_gain)
+        return self
+
     def chain(self, sample_rate: SampleRate, frames: int) -> Chain:
         first: Stage
         if self.tone is None:
-            first = BandShifter(self.beat, sample_rate, self.band, self.split, self.carrier)
+            first = BandShifter(
+                self.beat, sample_rate, self.band, self.split, self.carrier, self.shared_gain or 1.0
+            )
         else:
             first = ToneAdder(self.beat, sample_rate, self.tone, self.split)
         stages: list[Stage] = [first]
@@ -64,7 +85,7 @@ class RenderReport:
 
 def stream(source: AudioSource, config: RenderConfig, block: int = BLOCK) -> Iterator[Stereo]:
     """Process a source block by block. The output is aligned with the input and equally long."""
-    chain = config.chain(source.sample_rate, source.frames)
+    chain = config.fitted(source).chain(source.sample_rate, source.frames)
     skip = chain.latency
     for piece in source.blocks(block):
         out = chain.process(piece)
@@ -108,6 +129,7 @@ def render_file(
     if not target.parent.is_dir():
         raise AudioError(f"no such folder: {target.parent}")
 
+    config = config.fitted(source)  # once, although the file may be written twice
     # Written under a temporary name, so an interrupted run leaves no half-finished result,
     # and the source is safe even if it is the file being replaced.
     draft = target.with_name(f".{target.stem}.part{suffix}")

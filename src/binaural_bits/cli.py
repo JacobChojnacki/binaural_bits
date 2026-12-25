@@ -53,7 +53,10 @@ def render_command(
         Method, typer.Option(help="Shift the recording itself, or add a quiet tone under it.")
     ] = Method.SHIFT,
     tone_hz: Annotated[float, typer.Option(help="Pitch of the quiet tone.")] = 250.0,
-    tone_level: Annotated[float, typer.Option(help="Peak level of the quiet tone, in dB.")] = -30.0,
+    tone_level: Annotated[
+        float | None,
+        typer.Option(help="Peak level of the quiet tone, in dB. Without it, the tone fits the recording."),
+    ] = None,
     low: Annotated[float, typer.Option(help="Leave everything below this frequency alone.")] = 150.0,
     high: Annotated[float, typer.Option(help="Leave everything above this frequency alone.")] = 1500.0,
     split: Annotated[Split, typer.Option(help="Which ear is shifted.")] = Split.SYMMETRIC,

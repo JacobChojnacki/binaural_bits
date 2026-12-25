@@ -1,5 +1,8 @@
 // Runs the tasks from `worker.js` in the background.
 
+// Loaded with the page, so saving still works if the site has been updated since then.
+import { TASKS } from "./worker.js";
+
 const WORKER = new URL("./worker.js", import.meta.url);
 const SLICE = 12; // milliseconds of work between two breaths, when there is no worker
 
@@ -10,7 +13,7 @@ const SLICE = 12; // milliseconds of work between two breaths, when there is no 
  * @param {string} task
  * @param {{ears?: ArrayBuffer[], [name: string]: unknown}} input The `ears` are handed over, not copied.
  * @param {{progress?: (done: number) => void, signal?: AbortSignal}} [options]
- * @returns {Promise<ArrayBuffer>}
+ * @returns {Promise<any>} What the task returns.
  */
 export async function runJob(task, input, { progress = () => {}, signal } = {}) {
   signal?.throwIfAborted();
@@ -50,7 +53,6 @@ function startWorker() {
 }
 
 async function runHere(task, input, progress, signal) {
-  const { TASKS } = await import("./worker.js");
   const steps = TASKS[task](input);
   for (;;) {
     const until = performance.now() + SLICE;

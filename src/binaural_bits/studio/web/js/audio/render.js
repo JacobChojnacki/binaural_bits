@@ -16,6 +16,7 @@ const CEILING = 0.98;
  * @property {"beat" | "original" | "speakers"} [mode]
  * @property {"shift" | "tone"} [method] Shift the song itself, or add a quiet tone under it.
  * @property {boolean} [shared] Give both ears the same signal inside the shifted band.
+ * @property {number} [sharedGain] Applied to the band when both ears share it.
  * @property {number} [toneLevel] Peak level of the quiet tone, in decibels.
  * @property {number} [fade] In seconds, at both ends.
  */
@@ -27,10 +28,11 @@ const CEILING = 0.98;
  * @returns {Generator<number, void>}
  */
 export function* renderInPlace([left, right], sampleRate, settings) {
-  const { beat, mode = "beat", method = "shift", shared = false, toneLevel = -30, fade = FADE } = settings;
+  const { beat, mode = "beat", method = "shift", toneLevel = -30, fade = FADE } = settings;
+  const { shared = false, sharedGain = 1 } = settings;
   if (mode !== "original") {
     if (method === "tone") yield* addTone(left, right, sampleRate, beat, amplitude(toneLevel));
-    else yield* shift(left, right, sampleRate, beat, shared);
+    else yield* shift(left, right, sampleRate, beat, shared ? sharedGain : 0);
   }
   if (mode === "speakers") {
     for (let i = 0; i < left.length; i++) left[i] = right[i] = (left[i] + right[i]) / 2;
@@ -57,7 +59,7 @@ function* addTone(left, right, sampleRate, beat, size) {
   yield 1;
 }
 
-function* shift(left, right, sampleRate, beat, shared) {
+function* shift(left, right, sampleRate, beat, sharedGain) {
   const { real, imag, delay } = designBand(sampleRate);
   const taps = real.length;
   const step = SIZE - taps + 1;
@@ -112,9 +114,9 @@ function* shift(left, right, sampleRate, beat, shared) {
       let [a, b, c, d] = [realLeft[k], realRight[k], imagLeft[k], imagRight[k]];
       left[n] -= a;
       right[n] -= b;
-      if (shared) {
-        a = b = (a + b) / 2;
-        c = d = (c + d) / 2;
+      if (sharedGain) {
+        a = b = (sharedGain * (a + b)) / 2;
+        c = d = (sharedGain * (c + d)) / 2;
       }
       const turns = ((beat * n) / sampleRate / 2) % 1;
       const cos = Math.cos(2 * Math.PI * turns);

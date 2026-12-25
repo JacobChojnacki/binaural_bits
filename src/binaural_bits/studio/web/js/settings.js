@@ -7,7 +7,7 @@ export const SETTINGS = {
   beat: { first: 4, from: 1, to: 30 },
   method: { first: "shift", oneOf: ["shift", "tone"] },
   shared: { first: false, oneOf: [false, true] },
-  toneLevel: { first: -30, from: -50, to: -15 },
+  toneBalance: { first: 0, from: -20, to: 15 },
   volume: { first: 0.6, from: 0, to: 1 },
 };
 
@@ -16,7 +16,7 @@ export const SETTINGS = {
  * @property {number} beat
  * @property {"shift" | "tone"} method
  * @property {boolean} shared
- * @property {number} toneLevel
+ * @property {number} toneBalance How far the quiet tone lies above the song around its pitch, in decibels.
  * @property {number} volume
  */
 

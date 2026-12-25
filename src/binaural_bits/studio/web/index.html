@@ -33,6 +33,10 @@
 <link rel="modulepreload" href="js/audio/dsp.js">
 <link rel="modulepreload" href="js/audio/jobs.js">
 <link rel="modulepreload" href="js/audio/song.js">
+<link rel="modulepreload" href="js/audio/survey.js">
+<link rel="modulepreload" href="js/audio/worker.js">
+<link rel="modulepreload" href="js/audio/render.js">
+<link rel="modulepreload" href="js/audio/sounds.js">
 <link rel="modulepreload" href="js/audio/rate.js">
 <link rel="modulepreload" href="js/audio/hidden.js">
 <link rel="modulepreload" href="js/audio/analysis.js">
@@ -92,12 +96,12 @@
           <button id="cancel" class="quiet" hidden>Cancel</button>
         </div>
       </div>
+      <button id="advice" class="link" hidden>The beat is weak in this song. <b>Make it stronger</b></button>
       <div class="now">
         <p id="caption"></p>
         <button id="check-open" class="link">Check the headphones</button>
       </div>
       <p id="announcer" class="unseen" role="status"></p>
-      <button id="advice" class="link" hidden>The beat is weak in this song. <b>Make it stronger</b></button>
 
       <details id="more">
         <summary>More settings</summary>
@@ -109,7 +113,7 @@
             <label><input type="radio" name="method" id="method-tone" value="tone" autocomplete="off"><span>In a quiet tone</span></label>
           </fieldset>
           <label class="switch" id="for-shift"><input type="checkbox" role="switch" id="shared" autocomplete="off"><span>Stronger beat<small>less stereo in the middle notes</small></span></label>
-          <label class="slider" id="for-tone" hidden><span>Loudness of the tone</span><input id="tone-level" type="range" min="-50" max="-15" step="1" autocomplete="off"></label>
+          <label class="slider" id="for-tone" hidden><span>Loudness of the tone</span><input id="tone-level" type="range" min="-20" max="15" step="1" autocomplete="off"></label>
           <label class="switch"><input type="checkbox" role="switch" id="speakers" autocomplete="off"><span>As on loudspeakers<small>both ears get the same mix</small></span></label>
           <label class="slider"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.01" autocomplete="off"></label>
         </div>
@@ -141,7 +145,8 @@
       <summary><h2>Does it help to relax or focus?</h2><span>That is not proven. Studies disagree.</span></summary>
       <p>In <a href="https://doi.org/10.1371/journal.pone.0335580">two experiments from 2026</a>, people rated themselves calmer and more focused with a 6 Hz beat, but the author could not rule out expectation. In a <a href="https://doi.org/10.1038/s41598-023-38313-4">study of 1000 people at home</a> from 2023, binaural beats lowered the score in a reasoning test, whatever the listeners had been told.</p>
       <p>Whether the beat changes brain activity is not settled either. In a <a href="https://doi.org/10.1371/journal.pone.0286023">review of 14 studies</a> from 2023, five supported the idea, eight contradicted it and one was mixed.</p>
-      <p>Studies usually play separate tones, not music that has been shifted, so their results may not apply to a song changed here. The quiet tone is closer to what they tested.</p>
+      <p>The most hopeful results come from hospitals. In a <a href="https://doi.org/10.1016/j.ctim.2025.103299">review of 15 trials</a> from 2025, people who heard binaural beats around an operation were less anxious than people who heard nothing. The trials differed widely, and compared with other recordings the advantage was much less certain.</p>
+      <p>Studies play separate tones, alone or <a href="https://doi.org/10.3390/nursrep15080282">mixed into music</a>. The quiet tone comes close to that. Music that has been shifted, as in the other method, is something different, so their results may not apply to it.</p>
     </details>
     <details>
       <summary><h2>What does the picture show?</h2><span>Where the two ears match. The hills move from side to side with the beat.</span></summary>

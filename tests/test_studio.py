@@ -21,6 +21,7 @@ import soundfile
 
 from binaural_bits import ArraySource, BeatPath, Carrier, QuietTone, RenderConfig, measure
 from binaural_bits import render as render_python
+from binaural_bits.survey import Survey
 
 playwright = pytest.importorskip("playwright.sync_api")
 expect = playwright.expect
@@ -58,6 +59,11 @@ SAVED = f"""async ([sound, settings]) => {{ {TOOLS}
   const ears = stereo(sound);
   for (const _ of renderInPlace(ears, 44100, settings));
   return ears.map(pack);
+}}"""
+
+SURVEY = f"""async ([sound, sampleRate]) => {{ {TOOLS}
+  const {{ runJob }} = await import("/js/audio/jobs.js");
+  return runJob("survey", {{ ears: stereo(sound).map((x) => x.buffer), sampleRate }});
 }}"""
 
 LIVE = f"""async ([sound, settings]) => {{ {TOOLS}
@@ -181,8 +187,9 @@ def test_other_modes_leave_no_beat_between_the_ears(page, mode):
 @pytest.mark.parametrize("carrier", list(Carrier))
 def test_browser_and_python_agree_sample_by_sample(page, carrier):
     original = saved(page, "noise", beat=0, mode="original", fade=0)
-    theirs = saved(page, "noise", beat=5, shared=carrier is Carrier.SHARED)
-    ours = render_python(ArraySource(original, RATE), RenderConfig(BeatPath.constant(5), carrier=carrier))
+    theirs = saved(page, "noise", beat=5, shared=carrier is Carrier.SHARED, sharedGain=1.2)
+    config = RenderConfig(BeatPath.constant(5), carrier=carrier, shared_gain=1.2)
+    ours = render_python(ArraySource(original, RATE), config)
     assert theirs == pytest.approx(ours.audio, abs=1e-6)
 
 
@@ -195,7 +202,18 @@ def test_browser_and_python_add_the_same_quiet_tone(page):
     assert theirs == pytest.approx(ours.audio, abs=1e-6)
 
 
-@pytest.mark.parametrize("settings", [{"shared": False}, {"shared": True}, {"method": "tone"}])
+@pytest.mark.parametrize("sound", ["noise", "chords"])
+def test_browser_and_python_hear_the_same_in_a_song(page, sound):
+    original = saved(page, sound, beat=0, mode="original", fade=0)
+    theirs = page.evaluate(SURVEY, [sound, RATE])
+    ours = Survey.of(ArraySource(original, RATE), 250, 150, 1500)
+    assert theirs["level"] == pytest.approx(ours.level, abs=1e-3)
+    assert theirs["sharedGain"] == pytest.approx(ours.shared_gain, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    "settings", [{"shared": False}, {"shared": True, "sharedGain": 1.3}, {"method": "tone"}]
+)
 def test_what_is_heard_is_what_is_saved(page, settings):
     settings = {"beat": 5, **settings}
     file = saved(page, "noise", **settings, fade=0)
@@ -280,7 +298,7 @@ def test_saving_adds_the_chosen_beat_whatever_is_being_heard(page, song):
     open_song(page, song)
     page.click("#more summary")
     page.check("#method-tone")
-    page.locator("#tone-level").fill("-15")
+    page.locator("#tone-level").fill("10")
     page.check("#mode-original")
     expect(page.locator("#save")).to_have_text("Save with beat")
     with page.expect_download() as download:
@@ -291,6 +309,8 @@ def test_saving_adds_the_chosen_beat_whatever_is_being_heard(page, song):
     middle = slice(SONG_RATE, -SONG_RATE)
     added = audio[middle] - original[middle] * np.vdot(audio, original) / np.vdot(original, original)
     assert measure(added.T, SONG_RATE).beat_hz == pytest.approx(4, abs=0.05)
+    level = Survey.of(ArraySource(original.T, SONG_RATE), 250, 150, 1500).level
+    assert 20 * np.log10(added.std()) == pytest.approx(level + 10, abs=0.5)
 
 
 def test_a_quiet_tone_moves_only_its_own_lines(page):
@@ -334,6 +354,19 @@ def test_a_phone_on_its_side_shows_the_controls_at_once(page, song, width, heigh
     for control in ["#play", "#save", "#beat", "#mode-beat", "#check-open"]:
         expect(page.locator(control)).to_be_in_viewport(ratio=1)
     assert page.evaluate("document.documentElement.scrollWidth") == width
+
+
+@pytest.mark.parametrize(("width", "height"), [(390, 664), (844, 390)])
+def test_a_phone_shows_that_the_song_was_saved(page, song, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    open_song(page, song)
+    page.click("#more summary")  # nothing lies over the controls, neither before
+    with page.expect_download():
+        page.click("#save")
+    message = page.locator("#message")
+    expect(message).to_contain_text("Saved as")
+    expect(message).to_be_in_viewport(ratio=1)
+    page.click("#shared")  # nor after
 
 
 def test_the_page_describes_itself_to_screen_readers(page, song):

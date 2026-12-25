@@ -1,6 +1,7 @@
 import { Engine } from "./audio/engine.js";
 import { runJob } from "./audio/jobs.js";
-import { peaks, readChannels, readPeaks, titleOf } from "./audio/song.js";
+import { overviewOf, readChannels, readOverview, titleOf } from "./audio/song.js";
+import { UNKNOWN } from "./audio/survey.js";
 import { recall, remember, SETTINGS } from "./settings.js";
 import { acceptDrops } from "./ui/drop.js";
 import { HeadphoneCheck } from "./ui/headphones.js";
@@ -19,8 +20,9 @@ const SOUNDS = { chords: "Example", noise: "Noise", tone: "Tone" };
 /** @type {import("./settings.js").Settings & {mode: "beat" | "original" | "speakers"}} */
 const settings = { ...recall(), mode: "beat" };
 /**
- * The open song: its title, and either a file or the name of a built-in sound.
- * @type {{title: string, file?: File, sound?: string} | undefined}
+ * The open song: its title, and either a file or the name of a built-in sound. The overview is
+ * made when it is first asked for, and kept.
+ * @type {{title: string, file?: File, sound?: string, overview: () => Promise<import("./audio/song.js").Overview>} | undefined}
  */
 let song;
 let outline = new Float32Array(PEAKS);
@@ -56,7 +58,7 @@ async function preparePicture() {
 // ---- Showing -----------------------------------------------------------------------------
 
 function describe() {
-  const { beat, method, mode, shared, toneLevel, volume } = settings;
+  const { beat, method, mode, shared, toneBalance, volume } = settings;
   const playing = Boolean(engine?.playing);
   const addsTone = method === "tone";
   const traced = addsTone && mode !== "original" ? "Tone" : "Loudness";
@@ -66,8 +68,8 @@ function describe() {
   const { from, to } = SETTINGS.beat;
   $("beat").style.setProperty("--done", (beat - from) / (to - from));
   $("beat").setAttribute("aria-valuetext", `${short(beat)} pulses a second`);
-  $("tone-level").value = toneLevel;
-  $("tone-level").setAttribute("aria-valuetext", `${toneLevel} decibels`);
+  $("tone-level").value = toneBalance;
+  $("tone-level").setAttribute("aria-valuetext", `${toneBalance} decibels from the level of the song`);
   $("shared").checked = shared;
   $("volume").value = Math.sqrt(volume);
   $(mode === "original" ? "mode-original" : "mode-beat").checked = true;
@@ -174,19 +176,32 @@ async function start(next, source) {
   play();
 }
 
+/** Calculate something at most once. */
+function once(calculate) {
+  let result;
+  return () => (result ??= calculate());
+}
+
+/** Draw the outline and fit the change, as soon as the whole song is known. */
+async function look(next) {
+  const { outline, survey } = await next.overview();
+  if (song !== next) return;
+  redrawOutline(outline);
+  engine.fit(survey);
+}
+
 /** @param {File | undefined} file */
 async function openFile(file) {
   if (!file) return;
-  const next = { title: titleOf(file.name), file };
+  const next = { title: titleOf(file.name), file, overview: once(() => readOverview(file, PEAKS)) };
   await start(next, async () => file);
   if (song !== next) return;
   // The song already plays. Its outline follows as soon as the whole file has been read.
   document.body.classList.add("reading");
   try {
-    const values = await readPeaks(file, PEAKS);
-    if (song === next) redrawOutline(values);
+    await look(next);
   } catch {
-    // The song still plays, only without an outline.
+    // The song still plays, only without an outline and with the usual loudness of the tone.
   } finally {
     if (song === next) document.body.classList.remove("reading");
   }
@@ -213,10 +228,11 @@ function prepare(name) {
 }
 
 async function openSound(name) {
-  const next = { title: SOUNDS[name], sound: name };
+  const overview = once(async () => overviewOf(await prepare(name), PEAKS));
+  const next = { title: SOUNDS[name], sound: name, overview };
   document.body.classList.remove("reading");
   await start(next, () => prepare(name));
-  if (song === next) redrawOutline(peaks([(await prepare(name)).getChannelData(0)], PEAKS));
+  if (song === next) look(next);
 }
 
 async function play() {
@@ -240,12 +256,16 @@ function seek(seconds) {
 const skip = (seconds) => seek(engine.track.position + seconds);
 
 async function save() {
-  const { file, sound, title } = song;
+  const { file, sound, title, overview } = song;
   const read = async () => {
     const { context } = engine;
-    if (file) return readChannels(file, context.sampleRate);
+    const survey = await overview().then(
+      (known) => known.survey,
+      () => UNKNOWN,
+    );
+    if (file) return { survey, ...(await readChannels(file, context.sampleRate)) };
     const samples = (await prepare(sound)).getChannelData(0);
-    return { ears: [samples.slice().buffer, samples.slice().buffer], sampleRate: context.sampleRate };
+    return { ears: [samples.slice().buffer, samples.slice().buffer], sampleRate: context.sampleRate, survey };
   };
   await saving.start({ title, duration: engine.track.duration, repeats: !file, read }, settings);
 }
@@ -259,7 +279,7 @@ function change(update) {
     if ("method" in update) engine.setMethod(settings.method);
     if ("mode" in update) engine.setMode(settings.mode);
     if ("shared" in update) engine.setShared(settings.shared);
-    if ("toneLevel" in update) engine.setToneLevel(settings.toneLevel);
+    if ("toneBalance" in update) engine.setToneBalance(settings.toneBalance);
     if ("volume" in update) engine.setVolume(settings.volume);
   }
   remember(settings);
@@ -303,7 +323,7 @@ listen("#save", "click", save);
 listen("#cancel", "click", () => saving.cancel());
 listen("#beat", "input", ({ value }) => change({ beat: Number(value) }));
 listen("#volume", "input", ({ value }) => change({ volume: Number(value) ** 2 }));
-listen("#tone-level", "input", ({ value }) => change({ toneLevel: Number(value) }));
+listen("#tone-level", "input", ({ value }) => change({ toneBalance: Number(value) }));
 listen("#shared", "change", ({ checked }) => change({ shared: checked }));
 listen("#advice", "click", () => change({ shared: true }));
 listen("#speakers", "change", ({ checked }) => change({ mode: checked ? "speakers" : "beat" }));

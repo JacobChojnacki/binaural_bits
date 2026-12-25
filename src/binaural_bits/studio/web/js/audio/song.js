@@ -1,5 +1,6 @@
-// Reads whole files: at a low rate for the outline, at their own rate for saving.
+// Reads whole files: at a low rate for the outline and the survey, at their own rate for saving.
 
+import { runJob } from "./jobs.js";
 import { sampleRateOf } from "./rate.js";
 
 const PREVIEW_RATE = 8000;
@@ -36,12 +37,21 @@ export function peaks(channels, count) {
   return parts.map((part) => part / top);
 }
 
-export async function readPeaks(file, count) {
-  const buffer = await decode(await file.arrayBuffer(), PREVIEW_RATE);
-  return peaks(
-    Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i)),
-    count,
-  );
+/**
+ * What the page wants to know about a whole song.
+ * @typedef {{outline: Float32Array, survey: import("./survey.js").Survey}} Overview
+ */
+
+/** @returns {Promise<Overview>} */
+export async function overviewOf(buffer, count) {
+  const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i));
+  const outline = peaks(channels, count);
+  const ears = channels.map((samples) => samples.slice().buffer);
+  return { outline, survey: await runJob("survey", { ears, sampleRate: buffer.sampleRate }) };
+}
+
+export async function readOverview(file, count) {
+  return overviewOf(await decode(await file.arrayBuffer(), PREVIEW_RATE), count);
 }
 
 /** "03 my_song.mp3" reads better as "03 my song". */

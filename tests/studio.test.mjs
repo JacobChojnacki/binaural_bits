@@ -139,7 +139,7 @@ test("file names become titles", () => {
 test("only known settings with possible values are taken from storage", () => {
   const first = checked(null);
   assert.deepEqual(checked({ beat: 9, shared: "yes", other: 1 }), { ...first, beat: 9 });
-  assert.deepEqual(checked({ beat: 999, volume: -1, method: "magic", toneLevel: Number.NaN }), first);
+  assert.deepEqual(checked({ beat: 999, volume: -1, method: "magic", toneBalance: Number.NaN }), first);
   assert.deepEqual(checked({ beat: 30, method: "tone" }), { ...first, beat: 30, method: "tone" });
 });
 

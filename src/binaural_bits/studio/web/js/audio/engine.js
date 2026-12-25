@@ -9,6 +9,7 @@
 // The other method leaves the song alone and adds two quiet tones, one for each ear.
 
 import { amplitude, designBand, TONE_HZ } from "./dsp.js";
+import { fitted, toneLevel, UNKNOWN } from "./survey.js";
 
 const FADE = 0.03; // seconds
 const BEND = 0.05;
@@ -21,7 +22,7 @@ function glide(context, parameter, value, time = FADE) {
 }
 
 /** Moves the band by half a beat in each ear. */
-function buildShifter(context, beat, shared) {
+function buildShifter(context, beat, sharedGain) {
   const kernel = designBand(context.sampleRate);
   const input = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
 
@@ -35,9 +36,9 @@ function buildShifter(context, beat, shared) {
   };
 
   // The band goes in as it is, or first averaged over the two ears.
-  const separate = new GainNode(context, { gain: shared ? 0 : 1 });
+  const separate = new GainNode(context, { gain: sharedGain ? 0 : 1 });
   const average = new GainNode(context, {
-    gain: shared ? 1 : 0,
+    gain: sharedGain,
     channelCount: 1,
     channelCountMode: "explicit",
     channelInterpretation: "speakers",
@@ -90,9 +91,10 @@ function buildShifter(context, beat, shared) {
     delay: kernel.delay,
     /** Both oscillators get the same ramp, so they stay a quarter cycle apart. */
     setBeat: (value) => oscillators.forEach((node) => glide(context, node.frequency, value / 2, BEND)),
-    setShared(value) {
-      glide(context, separate.gain, value ? 0 : 1);
-      glide(context, average.gain, value ? 1 : 0);
+    /** @param {number} gain Of the part that both ears share. Zero gives each ear its own. */
+    setShared(gain) {
+      glide(context, separate.gain, gain ? 0 : 1);
+      glide(context, average.gain, gain);
     },
   };
 }
@@ -122,8 +124,8 @@ function buildTones(context, beat, level, start) {
  * @param {BaseAudioContext} context
  * @param {import("./render.js").Treatment} settings
  */
-export function buildTreatment(context, { beat, method = "shift", shared = false, toneLevel = -30 }) {
-  const shifter = buildShifter(context, beat, shared);
+export function buildTreatment(context, { beat, method = "shift", shared = false, sharedGain = 1, toneLevel = -30 }) {
+  const shifter = buildShifter(context, beat, shared ? sharedGain : 0);
   const tones = buildTones(context, beat, toneLevel, shifter.delay / context.sampleRate);
   const treated = new GainNode(context, { channelCount: 2, channelCountMode: "explicit" });
   const added = new GainNode(context, { gain: 0 }); // silent while nothing plays
@@ -301,7 +303,8 @@ export class Engine {
     this.context = context;
     this.settings = settings;
     this.loads = 0;
-    this.treatment = buildTreatment(context, settings);
+    this.survey = UNKNOWN;
+    this.treatment = buildTreatment(context, fitted(settings, this.survey));
     this.onChange = () => {
       this.treatment.setSounding(this.playing);
       onChange();
@@ -347,6 +350,7 @@ export class Engine {
     if (turn !== this.loads) return next.close(); // a newer sound was asked for meanwhile
     this.track?.close();
     this.track = next;
+    this.fit(UNKNOWN);
     next.node.connect(this.treatment.input);
   }
 
@@ -369,15 +373,22 @@ export class Engine {
   }
 
   setShared(value) {
-    this.treatment.setShared(value);
+    this.treatment.setShared(value ? this.survey.sharedGain : 0);
   }
 
   setMethod(value) {
     this.treatment.setMethod(value);
   }
 
-  setToneLevel(value) {
-    this.treatment.setToneLevel(value);
+  setToneBalance(value) {
+    this.treatment.setToneLevel(toneLevel(this.survey, value));
+  }
+
+  /** Take in what is known about the current song. */
+  fit(survey) {
+    this.survey = survey;
+    this.setToneBalance(this.settings.toneBalance);
+    this.setShared(this.settings.shared);
   }
 
   setMode(mode) {

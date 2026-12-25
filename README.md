@@ -55,7 +55,7 @@ uv run binaural render pad -o pad.wav --beat 4                   # a built-in so
 uv run binaural measure pad.wav                                  # what is in the result
 ```
 
-WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`, called **Stronger beat** in the studio. The quiet tone can be set with `--tone-hz` and `--tone-level`. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
+WAV, FLAC, OGG and MP3 files work without installing anything else. Songs with a very wide stereo image give a clearer beat with `--carrier shared`, called **Stronger beat** in the studio. The quiet tone becomes as loud as the song is around its pitch; `--tone-level` sets a fixed level instead, and `--tone-hz` another pitch. An hour of stereo music takes about half a minute on a four-core machine, and memory use does not grow with the length.
 
 <details>
 <summary><b>Use from Python</b></summary>
@@ -84,7 +84,7 @@ print(reading.beat_hz, reading.strength)
 
 **The shift.** The band is extracted as an analytic signal `b` with a pair of linear-phase FIR filters (Kaiser window, 60 dB, 60 Hz transitions). Each ear receives `x − Re(b) + Re(b·e^{jφ})`, where `φ` is the integral of its share of the beat frequency. With `φ = 0` the output equals the input, and everything outside the band passes through unchanged. This is single-sideband modulation: every partial moves by the same number of hertz. A pitch shift would multiply the frequencies instead, and each partial would then beat at a different rate.
 
-**The quiet tone.** `ToneAdder` adds one sine to each ear, at the tone frequency minus and plus half of the beat, with a peak of −30 dB relative to full scale. A tone at about this level under music was used in a 2025 study of ordinary beats, played to both ears alike ([Venkatesan et al.](https://doi.org/10.3389/fpsyg.2025.1539823), funded by a music company).
+**The quiet tone.** `ToneAdder` adds one sine to each ear, at the tone frequency minus and plus half of the beat, at the average level that the recording has within about 50 Hz around the tone in a typical passage. The ear hides a tone mostly behind sounds in this range, so one fixed level would stand out in one song and drown in another. A tone at a peak of about −30 dB relative to full scale under music was used in a 2025 study of ordinary beats, played to both ears alike ([Venkatesan et al.](https://doi.org/10.3389/fpsyg.2025.1539823), funded by a music company).
 
 **Changing beats.** `BeatPath` describes the beat as straight lines between points in time and integrates it exactly, so the phase does not depend on block size and does not drift.
 
@@ -96,7 +96,7 @@ print(reading.beat_hz, reading.strength)
 
 **The headphone check.** Both ears get the same noise, except that a band of ±6% around 600 Hz is turned upside down in the right ear. This hides a faint tone that most people hear only when the ears are kept apart ([Milne et al., 2020](https://doi.org/10.3758/s13428-020-01514-0)). In the study, 81% of listeners with headphones and 20% with loudspeakers found it six times out of six. The studio asks three times, so its answer is a hint and not a proof.
 
-**Known limits.** Sounds in the 60 Hz wide edges of the band are only partly shifted, so they pulse slightly in each ear. Sounds panned to one side have no partner in the other ear and do not beat; `--carrier shared` gives both ears the same signal inside the band, at the cost of a narrower stereo image.
+**Known limits.** Sounds in the 60 Hz wide edges of the band are only partly shifted, so they pulse slightly in each ear. Sounds panned to one side have no partner in the other ear and do not beat; `--carrier shared` gives both ears the same signal inside the band, at the cost of a narrower stereo image. The shared signal is turned up, by 6 dB at most, so that the band stays as loud as it was.
 </details>
 
 ## Checking the result
@@ -139,11 +139,11 @@ Binaural beats are often sold as a way to sleep, focus or relax. The evidence is
 - A review of 14 studies asked whether binaural beats make brain waves follow them. Five studies supported the idea, eight contradicted it and one was mixed ([Ingendoh et al., 2023](https://doi.org/10.1371/journal.pone.0286023)).
 - In a controlled experiment, ordinary beats drove the brain's response more strongly than binaural ones, and neither changed mood ([Orozco Perez et al., 2020](https://doi.org/10.1523/ENEURO.0232-19.2020)).
 - A meta-analysis of 22 studies reported a medium effect on memory, attention, anxiety and pain ([Garcia-Argibay et al., 2019](https://doi.org/10.1007/s00426-018-1066-8)).
-
+- A review of 15 trials around operations found less anxiety with binaural beats than without any sound. The trials differed widely, and compared with other recordings the advantage was much less certain ([Xiong et al., 2025](https://doi.org/10.1016/j.ctim.2025.103299)).
 - In two experiments from 2026 with 101 and 118 people, a 6 Hz beat raised the listeners' own ratings of calm and focus. The author notes that expectation was not ruled out ([Amd, 2026](https://doi.org/10.1371/journal.pone.0335580)).
 - In a study of 1000 people at home, binaural beats lowered the score in a reasoning test, whatever the listeners had been told about them ([Klichowski et al., 2023](https://doi.org/10.1038/s41598-023-38313-4)).
 
-Studies like these usually play separate tones, not music that has been shifted the way it is done here, so their results may not apply to it.
+Studies play separate tones, alone or mixed into music ([one example](https://doi.org/10.3390/nursrep15080282)). The quiet tone comes close to that. Music that has been shifted, as in the first method, is something different, so their results may not apply to it.
 
 This project is for listening and learning. It is not a medical device.
 
@@ -157,11 +157,14 @@ src/binaural_bits/
   dsp/           filters and processing stages
   render.py      recording in, recording with a beat out
   measure.py     finds the beat in a finished recording
+  survey.py      fits the change to the loudness of a recording
   hearing/       model of the inner ear and of the comparison between ears
   synth.py       built-in sounds, generated from scratch
   studio/        the browser studio and its local server
   figures/       the still pictures on this page
-scripts/film.py  makes the animation and the pictures of the studio
+scripts/
+  film.py        makes the animation and the pictures of the studio
+  publish.py     prepares the studio for a web server
 tests/           Python and JavaScript tests
 ```
 

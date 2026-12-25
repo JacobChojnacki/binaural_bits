@@ -1,6 +1,7 @@
 // The button that writes the changed song to a file.
 
 import { runJob } from "../audio/jobs.js";
+import { fitted } from "../audio/survey.js";
 import { $, report } from "./page.js";
 import { fileName } from "./words.js";
 
@@ -13,7 +14,7 @@ const LONGEST = 20 * 60; // seconds; the whole song has to fit into memory
  * @property {string} title
  * @property {number} duration In seconds.
  * @property {boolean} repeats A loop is saved without fades, so that it can still be repeated.
- * @property {() => Promise<{ears: ArrayBuffer[], sampleRate: number}>} read
+ * @property {() => Promise<{ears: ArrayBuffer[], sampleRate: number, survey: import("../audio/survey.js").Survey}>} read
  */
 
 export class Saving {
@@ -30,7 +31,7 @@ export class Saving {
 
   /**
    * @param {Source} source
-   * @param {import("../audio/render.js").Treatment} settings
+   * @param {import("../settings.js").Settings} settings
    */
   async start({ title, duration, repeats, read }, settings) {
     if (this.job) return;
@@ -38,14 +39,13 @@ export class Saving {
       report("Songs longer than 20 minutes do not fit into a browser. The command line has no limit.", true);
       return;
     }
-    const { beat, method, shared, toneLevel } = settings;
-    const treatment = { beat, method, shared, toneLevel, ...(repeats && { fade: 0 }) };
+    const chosen = { ...settings }; // they can change while the song is being saved
     const job = new AbortController();
     const { signal } = job;
     const cancelled = new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
     const work = async () => {
-      const { ears, sampleRate } = await read();
-      const input = { ears, sampleRate, settings: treatment };
+      const { ears, sampleRate, survey } = await read();
+      const input = { ears, sampleRate, settings: { ...fitted(chosen, survey), ...(repeats && { fade: 0 }) } };
       return { sampleRate, wav: await runJob("save", input, { progress: showProgress, signal }) };
     };
     this.job = job;
@@ -55,7 +55,7 @@ export class Saving {
     showProgress(0);
     try {
       const { wav, sampleRate } = await Promise.race([cancelled, work()]);
-      const name = fileName(title, treatment);
+      const name = fileName(title, chosen);
       await this.deliver(new Blob([wav], { type: "audio/wav" }), name);
       report(`Saved as ${name} (${sampleRate / 1000} kHz, 16 bit)`);
     } catch {

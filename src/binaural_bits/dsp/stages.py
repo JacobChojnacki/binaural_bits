@@ -8,7 +8,7 @@ in constant memory and the result does not depend on the block size.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import numpy as np
@@ -18,6 +18,12 @@ from binaural_bits.beats import BeatPath
 from binaural_bits.dsp.kernels import Band, analytic_band
 from binaural_bits.errors import ConfigError
 from binaural_bits.types import Carrier, ComplexSamples, Decibels, Hertz, SampleRate, Seconds, Split, Stereo
+
+USUAL_LEVEL: Decibels = -30.0
+"""Of a quiet tone, when nothing is known about the recording."""
+FITTED_LEVELS: tuple[Decibels, Decibels] = (-60.0, -12.0)
+SINE_PEAK: Decibels = 3.01
+"""How far the peak of a sine lies above its average level."""
 
 
 class Stage(Protocol):
@@ -45,6 +51,8 @@ class BandShifter:
     band: Band = field(default_factory=Band)
     split: Split = Split.SYMMETRIC
     carrier: Carrier = Carrier.STEREO
+    shared_gain: float = 1.0
+    """Applied to the band when both ears share it."""
     _position: int = field(default=0, init=False)
     _history: Stereo = field(init=False, repr=False)
     _spectra: dict[int, tuple[ComplexSamples, ComplexSamples]] = field(
@@ -68,7 +76,9 @@ class BandShifter:
         real, imag = self._filter(padded)
         rest = delayed - real
         if self.carrier is Carrier.SHARED:
-            real, imag = (np.broadcast_to(part.mean(axis=0), part.shape) for part in (real, imag))
+            real, imag = (
+                np.broadcast_to(self.shared_gain * part.mean(axis=0), part.shape) for part in (real, imag)
+            )
 
         # The phase is evaluated for the delayed samples, so the beat path starts with the audio.
         times = (np.arange(self._position, self._position + count) - self.latency) / self.sample_rate
@@ -102,18 +112,25 @@ class QuietTone:
     """The loudness and the pitch of a tone that is added under a recording."""
 
     frequency: Hertz = 250.0
-    level: Decibels = -30.0
-    """Peak level, where 0 dB is the loudest sound that a file can hold."""
+    level: Decibels | None = None
+    """Peak level, where 0 dB is the loudest sound that a file can hold. Without one, the tone
+    becomes as loud as the recording is around its pitch."""
 
     def __post_init__(self) -> None:
         if not 60.0 <= self.frequency <= 1400.0:
             raise ConfigError("the tone must be between 60 and 1400 Hz, where the ears follow fine timing")
-        if not -80.0 <= self.level <= -6.0:
+        if self.level is not None and not -80.0 <= self.level <= -6.0:
             raise ConfigError("the tone level must be between -80 and -6 dB")
 
     @property
     def amplitude(self) -> float:
-        return float(10 ** (self.level / 20))
+        return float(10 ** ((USUAL_LEVEL if self.level is None else self.level) / 20))
+
+    def beside(self, music: Decibels | None) -> QuietTone:
+        """The same tone, as loud as music of this level."""
+        if self.level is not None or music is None:
+            return self
+        return replace(self, level=float(np.clip(music + SINE_PEAK, *FITTED_LEVELS)))
 
 
 @dataclass(slots=True)

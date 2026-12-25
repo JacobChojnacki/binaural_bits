@@ -2,12 +2,20 @@
 
 import { encodeWav, renderInPlace } from "./render.js";
 import { synthesise } from "./sounds.js";
+import { survey } from "./survey.js";
 
-/** Each task yields its progress from 0 to 1 and returns an ArrayBuffer. */
+/** Each task yields its progress from 0 to 1 and returns its result. */
 export const TASKS = {
   // biome-ignore lint/correctness/useYield: it is done in one step
   *synthesise({ name, sampleRate }) {
     return synthesise(name, sampleRate).buffer;
+  },
+
+  *survey({ ears, sampleRate }) {
+    return yield* survey(
+      ears.map((buffer) => new Float32Array(buffer)),
+      sampleRate,
+    );
   },
 
   *save({ ears, sampleRate, settings }) {
@@ -29,7 +37,8 @@ if ("importScripts" in globalThis) {
         shown = step.value;
         page.postMessage({ progress: shown });
       }
-      page.postMessage({ result: step.value }, [step.value]);
+      const { value } = step;
+      page.postMessage({ result: value }, value instanceof ArrayBuffer ? [value] : []);
     } catch (error) {
       page.postMessage({ error: String(error) });
     }

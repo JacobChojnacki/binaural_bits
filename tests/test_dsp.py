@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 import numpy as np
 import pytest
 
@@ -16,8 +18,25 @@ from binaural_bits import (
 from binaural_bits.dsp.kernels import analytic_band
 from binaural_bits.errors import ConfigError
 from binaural_bits.render import stream
+from binaural_bits.survey import Survey
 
 SR = 44_100
+
+
+@dataclass(frozen=True)
+class InPieces:
+    """Audio that comes in blocks of a given size."""
+
+    audio: np.ndarray
+    sample_rate: int
+    size: int
+
+    @property
+    def frames(self):
+        return self.audio.shape[1]
+
+    def blocks(self, _=None):
+        return ArraySource(self.audio, self.sample_rate).blocks(self.size)
 
 
 def peak_frequency(signal):
@@ -78,6 +97,14 @@ def test_shared_carrier_makes_a_panned_sound_beat():
     assert shared[0].std() == pytest.approx(shared[1].std(), rel=0.01)
 
 
+def test_shared_carrier_keeps_the_loudness(rng):
+    # Different pitches in each ear, all of them inside the band.
+    turns = 2 * np.pi * rng.uniform(300, 1200, (2, 40, 1)) * np.arange(4 * SR) / SR
+    audio = (0.01 * np.sin(turns).sum(axis=1)).astype(np.float32)
+    config = RenderConfig(BeatPath.constant(5), carrier=Carrier.SHARED, fade=0)
+    assert render(ArraySource(audio, SR), config).audio.std() == pytest.approx(audio.std(), rel=0.03)
+
+
 def test_both_ears_are_turned_down_together():
     loud = ArraySource(synthesise("noise", 3).audio * 5, SR)
     out = render(loud, RenderConfig(BeatPath.constant(10))).audio
@@ -118,6 +145,25 @@ def test_a_quiet_tone_does_not_depend_on_the_block_size(noise, block):
     whole = np.concatenate(list(stream(noise, config)), axis=1)
     pieces = np.concatenate(list(stream(noise, config, block)), axis=1)
     assert pieces == pytest.approx(whole, abs=1e-6)
+
+
+def test_a_quiet_tone_follows_the_loudness_of_the_recording(noise):
+    def added(gain):
+        source = ArraySource(noise.audio * np.float32(gain), SR)
+        out = render(source, RenderConfig(BeatPath.constant(6), tone=QuietTone(), fade=0)).audio
+        return float((out - source.audio).std())
+
+    assert added(0.1) / added(1) == pytest.approx(0.1, rel=0.01)
+    assert 20 * np.log10(added(0) * np.sqrt(2)) == pytest.approx(-30, abs=0.1)  # nothing to go by
+
+
+@pytest.mark.parametrize("block", [977, 1 << 20])
+def test_a_survey_does_not_depend_on_the_block_size(rng, block):
+    audio = rng.normal(0, 0.1, (2, 3 * SR)).astype(np.float32)
+    whole, pieces = (Survey.of(InPieces(audio, SR, size), 250, 150, 1500) for size in (SR, block))
+    assert pieces.level == pytest.approx(whole.level)
+    assert pieces.shared_gain == pytest.approx(whole.shared_gain)
+    assert whole.shared_gain == pytest.approx(np.sqrt(2), rel=0.05)  # nothing in common
 
 
 @pytest.mark.parametrize("tone", [(20, -30), (3000, -30), (250, 0), (250, float("nan"))])
